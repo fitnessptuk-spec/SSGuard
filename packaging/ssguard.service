@@ -1,0 +1,17 @@
+[Unit]
+Description=SSGuard – monitor połączeń sieciowych z wykrywaniem intruzów (ss -tunap live)
+Documentation=file:///usr/local/lib/ssguard/README.md
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=simple
+# tryb stream = jedna linia zdarzenia do journala; pełne dane procesów wymaga roota
+ExecStart=/usr/local/bin/ssguard --mode stream --interval 2
+Restart=on-failure
+RestartSec=5
+Nice=5
+NoNewPrivileges=no
+
+[Install]
+WantedBy=multi-user.target

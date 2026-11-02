@@ -1,0 +1,40 @@
+# ─────────────────────────────────────────────────────────────────
+#  SSGuard – przykładowa konfiguracja
+#
+#  Skopiuj do:
+#    ~/.config/ssguard/ssguard.conf   (dla użytkownika)
+#    /etc/ssguard/ssguard.conf        (systemowo, dla usługi)
+#  Kolejność szukania: ./ssguard.conf → ~/.config/… → /etc/…
+# ─────────────────────────────────────────────────────────────────
+
+[watch]
+# co ile sekund odpytywać ss
+interval = 2
+# minimalny wynik zagrożenia (0-10+) wywołujący ALERT
+# skala: 1-2 INFO, 3-5 OSTRZEŻENIE, 6+ KRYTYCZNY
+alert_threshold = 3
+
+[whitelist]
+# lokalne porty usług, które TY postawiłeś (brak alarmu „przychodzące z Internetu”)
+ports = 22
+# zaufane sieci/IP zdalne – ruch z nich i do nich nie podnosi wyniku sieciowego
+remote_cidrs = 127.0.0.0/8, 10.0.0.0/8, 172.16.0.0/12, 192.168.0.0/16, fe80::/10, ::1/128
+# procesy, które znasz i ufasz (nazwa z `ss -p`, małe litery)
+processes = firefox, chromium, sshd, systemd-resolve, NetworkManager
+
+[rules]
+# on = alarmuj także zwykły ruch w sieci lokalnej (więcej szumu)
+paranoid = off
+
+[alerts]
+# „dzwonek” w terminalu przy alercie
+terminal_bell = on
+# powiadomienia desktopowe (notify-send); pokazywane od notify_threshold wzwyż
+notify = on
+notify_threshold = 4
+# minimalny odstęp między powiadomieniami o tym samym źródle (sekundy)
+notify_cooldown = 120
+# log JSONL wszystkich zdarzeń (puste = wyłączony)
+log_file = ~/.local/state/ssguard/events.jsonl
+# opcjonalny własny skrypt wywoływany przy ALERT; dostaje JSON zdarzenia na stdin
+hook =
