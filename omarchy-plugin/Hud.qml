@@ -15,77 +15,6 @@ Column {
 
   Translations { id: strings; directory: Qt.resolvedUrl("i18n") }
 
-  component Label: Text {
-    textFormat: Text.PlainText
-    font.family: Style.font.family
-    font.pixelSize: Style.font.bodySmall
-    color: Commons.Color.popups.text
-    elide: Text.ElideRight
-  }
-
-  // Small caps-style section title with a hairline to the right.
-  component SectionTitle: Item {
-    id: section
-    property string title: ""
-    width: parent ? parent.width : 0
-    implicitHeight: titleText.implicitHeight
-    Label {
-      id: titleText
-      text: section.title.toUpperCase()
-      color: Util.alpha(Commons.Color.popups.text, 0.55)
-      font.pixelSize: Style.font.caption
-      font.letterSpacing: 1.6
-      font.bold: true
-    }
-    Rectangle {
-      anchors.left: titleText.right
-      anchors.leftMargin: Style.space(8)
-      anchors.right: parent.right
-      anchors.verticalCenter: titleText.verticalCenter
-      height: 1
-      color: Util.alpha(Commons.Color.popups.text, 0.12)
-    }
-  }
-
-  component StatTile: Rectangle {
-    id: tile
-    property string caption: ""
-    property int value: 0
-    property color accentColor: Commons.Color.accent
-    height: Style.space(52)
-    radius: Style.space(3)
-    color: Util.alpha(Commons.Color.popups.text, 0.04)
-    border.width: 1
-    border.color: Util.alpha(Commons.Color.popups.text, 0.12)
-
-    // HUD accent: a short bright line across the top edge.
-    Rectangle {
-      anchors.top: parent.top
-      anchors.left: parent.left
-      anchors.leftMargin: Style.space(8)
-      width: Style.space(18)
-      height: 2
-      color: tile.accentColor
-    }
-    Column {
-      anchors.left: parent.left
-      anchors.leftMargin: Style.space(8)
-      anchors.verticalCenter: parent.verticalCenter
-      spacing: Style.space(1)
-      Label {
-        text: Commons.I18n.formatNumber(tile.value)
-        font.pixelSize: Style.font.heading
-        font.bold: true
-      }
-      Label {
-        text: tile.caption.toUpperCase()
-        color: Util.alpha(Commons.Color.popups.text, 0.55)
-        font.pixelSize: Style.font.caption
-        font.letterSpacing: 1.2
-      }
-    }
-  }
-
   // header: radar · SSGUARD · status chip
   Item {
     width: parent.width
@@ -322,30 +251,25 @@ Column {
 
   // footer
   Rectangle { width: parent.width; height: 1; color: root.faint }
-  Item {
+  Label {
+    id: footerText
     width: parent.width
-    height: Math.max(footerText.implicitHeight, liveButton.implicitHeight)
-    Label {
-      id: footerText
-      anchors.left: parent.left
-      anchors.right: liveButton.left
-      anchors.rightMargin: Style.space(8)
-      anchors.verticalCenter: parent.verticalCenter
-      visible: !root.offline
-      readonly property int ago: root.offline ? 0 : Model.secondsAgo(root.nowSec, root.guard.ts)
-      text: root.offline ? "" : strings.tn("footer.updated", ago).arg(Commons.I18n.formatNumber(ago))
-            + (root.guard.baselineSize > 0
-               ? " · " + strings.tn("footer.baseline", root.guard.baselineSize).arg(Commons.I18n.formatNumber(root.guard.baselineSize))
-               : "")
-      color: root.dim
-      font.pixelSize: Style.font.caption
-    }
+    visible: !root.offline
+    readonly property int ago: root.offline ? 0 : Model.secondsAgo(root.nowSec, root.guard.ts)
+    text: root.offline ? "" : strings.tn("footer.updated", ago).arg(Commons.I18n.formatNumber(ago))
+          + (root.guard.baselineSize > 0
+             ? " · " + strings.tn("footer.baseline", root.guard.baselineSize).arg(Commons.I18n.formatNumber(root.guard.baselineSize))
+             : "")
+    color: root.dim
+    font.pixelSize: Style.font.caption
+  }
+  Row {
+    anchors.right: parent.right
+    spacing: Style.space(6)
     Button {
-      id: liveButton
-      anchors.right: parent.right
-      anchors.verticalCenter: parent.verticalCenter
       iconText: "\u{F018D}"    // md-console
       text: strings.t("action.live")
+      tooltipText: strings.t("action.liveHint")
       foreground: root.fg
       fontFamily: root.family
       fontSize: Style.font.bodySmall
@@ -354,6 +278,17 @@ Column {
         root.popupOpen = false
         root.bar.run("setsid uwsm-app -- xdg-terminal-exec --app-id=org.omarchy.terminal --title=SSGuard -e ssguard")
       }
+    }
+    Button {
+      iconText: "\u{F0437}"    // md-radar
+      text: strings.t("action.console")
+      tooltipText: strings.t("action.consoleHint")
+      foreground: root.fg
+      accent: root.tone
+      fontFamily: root.family
+      fontSize: Style.font.bodySmall
+      bordered: true
+      onClicked: root.openConsole()
     }
   }
 }

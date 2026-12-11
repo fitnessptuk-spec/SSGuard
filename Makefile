@@ -19,7 +19,8 @@ service:
 plugin:
 	rm -rf "$(PLUGIN_DIR)"
 	mkdir -p "$(PLUGIN_DIR)"
-	cp -r omarchy-plugin/. "$(PLUGIN_DIR)/"
+	cp manifest.json "$(PLUGIN_DIR)/"
+	cp -r omarchy-plugin "$(PLUGIN_DIR)/"
 	omarchy plugin validate "$(PLUGIN_DIR)"
 	omarchy bar put $(PLUGIN_ID) --section right
 

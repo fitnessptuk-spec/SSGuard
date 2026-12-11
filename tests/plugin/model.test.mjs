@@ -135,3 +135,70 @@ test("recent events are newest first", () => {
   const s = M.parseState(raw({ recent: [{ ts: 1 }, { ts: 2 }, { ts: 3 }] }))
   assert.deepEqual(plain(M.recentEvents(s, 2).map((e) => e.ts)), [3, 2])
 })
+
+// ───────────────────────── console ─────────────────────────
+const rows = [
+  { proc: "sshd(812)", dir: "in", score: 7, level: "CRITICAL", laddr: "10.0.0.2", lport: 22, raddr: "45.148.10.12", rport: 4444, reasons: "suspicious remote port 4444" },
+  { proc: "chrome(1)", dir: "out", score: 2, raddr: "142.250.1.1", rport: 443, reasons: "public remote address" },
+  { proc: "postgres(9)", dir: "listen", score: 0, laddr: "127.0.0.1", lport: 5432 },
+  { proc: "xmrig(5)", dir: "listen", score: 8, level: "CRITICAL", laddr: "0.0.0.0", lport: 8099 },
+]
+
+test("views filter by direction and threat", () => {
+  const s = M.parseState(raw({ rows }))
+  const names = (v, q) => plain(M.viewRows(s, v, q).map((r) => r.proc))
+  assert.deepEqual(names("all"), ["sshd(812)", "chrome(1)", "postgres(9)", "xmrig(5)"])
+  assert.deepEqual(names("threats"), ["sshd(812)", "xmrig(5)"])
+  assert.deepEqual(names("listen"), ["postgres(9)", "xmrig(5)"])
+  assert.deepEqual(names("in"), ["sshd(812)"])
+  assert.deepEqual(names("out"), ["chrome(1)"])
+})
+
+test("text filter matches process, address, port and reasons", () => {
+  const s = M.parseState(raw({ rows }))
+  const names = (q) => plain(M.viewRows(s, "all", q).map((r) => r.proc))
+  assert.deepEqual(names("XMRIG"), ["xmrig(5)"])
+  assert.deepEqual(names(":5432"), ["postgres(9)"])
+  assert.deepEqual(names("45.148"), ["sshd(812)"])
+  assert.deepEqual(names("remote port"), ["sshd(812)"])
+  assert.deepEqual(names("   "), ["sshd(812)", "chrome(1)", "postgres(9)", "xmrig(5)"])
+  assert.deepEqual(names("nothing-like-this"), [])
+})
+
+test("view counts and cycling", () => {
+  const s = M.parseState(raw({ rows }))
+  assert.deepEqual(plain(M.viewCounts(s)), { all: 4, threats: 2, in: 1, listen: 2, out: 1 })
+  assert.deepEqual(plain(M.viewCounts(null)), { all: 0, threats: 0, in: 0, listen: 0, out: 0 })
+  assert.equal(M.nextView("all", 1), "threats")
+  assert.equal(M.nextView("all", -1), "out")
+  assert.equal(M.nextView("bogus", 1), "threats")
+})
+
+test("clampIndex keeps the selection in range", () => {
+  assert.equal(M.clampIndex(5, 3), 2)
+  assert.equal(M.clampIndex(-1, 3), 0)
+  assert.equal(M.clampIndex(2, 0), 0)
+})
+
+test("row signature is kept, bounded", () => {
+  const s = M.parseState(raw({ rows: [{ sig: "chrome|out|tcp|443" }, { sig: "x".repeat(500) }] }))
+  assert.equal(s.rows[0].sig, "chrome|out|tcp|443")
+  assert.ok(s.rows[1].sig.length <= 120)
+})
+
+test("row keys follow a socket across refreshes", () => {
+  const a = M.parseState(raw({ rows }))
+  const key = M.rowKey(a.rows[3])
+  // next refresh: order changed, a new row arrived
+  const b = M.parseState(raw({ rows: [{ proc: "new(1)", score: 9 }, ...rows.slice().reverse()] }))
+  assert.equal(b.rows[M.indexOfKey(b.rows, key)].proc, "xmrig(5)")
+  assert.equal(M.indexOfKey(b.rows, "gone"), -1)
+  assert.equal(M.indexOfKey(b.rows, ""), -1)
+  assert.equal(M.rowKey(null), "")
+})
+
+test("reasons split into a bounded list", () => {
+  assert.deepEqual(plain(M.reasonList({ reasons: "a · b · c" })), ["a", "b", "c"])
+  assert.deepEqual(plain(M.reasonList({ reasons: "" })), [])
+  assert.equal(M.reasonList({ reasons: Array(20).fill("x").join(" · ") }).length, 8)
+})

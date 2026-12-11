@@ -18,17 +18,12 @@ BarWidget {
   Translations { id: strings; directory: Qt.resolvedUrl("i18n") }
 
   // ───────────────────────── data ─────────────────────────
-  // The root service writes /run/ssguard; a per-user instance writes to the
-  // user's runtime dir. Whichever is fresher wins.
-  readonly property string runtimeDir: Quickshell.env("XDG_RUNTIME_DIR") || ""
-  WatchedFile { id: serviceFile; path: "/run/ssguard/state.json" }
-  WatchedFile { id: userFile; path: root.runtimeDir !== "" ? root.runtimeDir + "/ssguard/state.json" : "" }
+  GuardState { id: source }
+  // previews: --set fixture=/path/to/state.json
+  property alias fixture: source.fixture
 
-  readonly property var guard: Model.pickFreshest(Model.parseState(serviceFile.text),
-                                                  Model.parseState(userFile.text))
-  onGuardChanged: nowSec = Date.now() / 1000
-
-  property real nowSec: Date.now() / 1000
+  readonly property var guard: source.guard
+  readonly property real nowSec: source.nowSec
   // Alerts from before the shell started count as seen.
   property real seenUntil: Date.now() / 1000
   property bool popupOpen: false
@@ -44,19 +39,10 @@ BarWidget {
   // Closing the card marks everything in it as seen.
   onPopupOpenChanged: if (!popupOpen) acknowledge()
 
-  // Ticks the clock for staleness and "updated … ago"; while the daemon is
-  // offline it also rereads, so a starting daemon is noticed.
-  Timer {
-    interval: 5000
-    running: true
-    repeat: true
-    onTriggered: {
-      root.nowSec = Date.now() / 1000
-      if (root.offline) {
-        serviceFile.reread()
-        if (userFile.path !== "") userFile.reread()
-      }
-    }
+  // The full-screen console (an overlay of this same plugin, SUPER + CTRL + G).
+  function openConsole() {
+    popupOpen = false
+    if (root.bar) root.bar.run("omarchy-shell shell toggle snax2.ssguard '{}'")
   }
 
   // ───────────────────────── look ─────────────────────────

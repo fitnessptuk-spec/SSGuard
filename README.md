@@ -36,14 +36,28 @@ RECENT EVENTS
   `--once` (single snapshot), `--json` (machine-readable snapshot)
 - 🧩 **Zero dependencies** — pure Python 3 (stdlib) + `ss` from iproute2
 
-## Omarchy bar widget
+## On Omarchy: bar widget + network console
 
-On [Omarchy](https://omarchy.org) SSGuard comes with a bar widget: a shield that turns
-yellow or red with the number of new alerts, and a HUD card with live stats, a threat
-meter, the riskiest sockets and recent events.
+On [Omarchy](https://omarchy.org) this repository is also a shell plugin:
+
+- a **shield on the bar** that turns yellow or red with the number of new alerts,
+- a **HUD card** on click, with live stats, a threat meter, the riskiest sockets and
+  recent events,
+- a **full-screen network console** (`Super + Ctrl + G`): every socket in a filterable
+  table, views for threats / inbound / listening / outbound, a detail pane and the event
+  timeline, all driven from the keyboard.
+
+Install the plugin and the daemon:
 
 ```bash
-make service && make plugin
+omarchy plugin add https://github.com/<user>/ssguard.git --enable   # the widget, on the bar
+cd ~/.config/omarchy/plugins/snax2.ssguard && make service           # the daemon (asks for sudo)
+```
+
+Then add the hotkey to `~/.config/hypr/bindings.lua`:
+
+```lua
+o.bind("SUPER + CTRL + G", "SSGuard console", { panel = "snax2.ssguard" })
 ```
 
 Details: [omarchy-plugin/README.md](omarchy-plugin/README.md).
@@ -172,7 +186,7 @@ To start over, delete the file. To ignore it once: `--no-baseline`.
 ## State file for widgets
 
 While running, SSGuard writes `state.json` (atomically) every cycle: stats, the worst
-level, the 50 riskiest sockets and the 20 most recent events. The service writes to
+level, up to 500 sockets (riskiest first) and the 20 most recent events. The service writes to
 `/run/ssguard/state.json` (readable by users); a regular user writes to
 `$XDG_RUNTIME_DIR/ssguard/state.json`. Bar widgets read this file.
 
@@ -240,7 +254,8 @@ config/          example configuration
 packaging/       systemd unit
 tests/           unit tests (Python: python3 -m unittest discover -s tests,
                  plugin logic: node --test tests/plugin)
-omarchy-plugin/  Omarchy bar widget (QML) reading the daemon's state.json
+manifest.json    Omarchy plugin manifest (the repository is the plugin folder)
+omarchy-plugin/  Omarchy bar widget, HUD and console (QML) reading the daemon's state.json
 install.sh       installer: system / --user / --service / --uninstall
 Makefile         make install | user-install | service | plugin | test | clean
 ```

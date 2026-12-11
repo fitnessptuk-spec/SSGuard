@@ -207,7 +207,7 @@ class Watcher:
             "stats": self._stats(rows),
             "worst_score": worst,
             "worst_level": level_for(worst),
-            "rows": [public_row(r) for r in rows[:50]],
+            "rows": [public_row(r) for r in rows[:500]],
             "recent": [ev.to_dict() for ev in self.recent[-20:]],
         }
 

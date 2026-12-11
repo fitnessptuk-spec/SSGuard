@@ -11,7 +11,7 @@
 
 var SCHEMA = 1
 var MAX_BYTES = 2 * 1024 * 1024
-var MAX_ROWS = 50
+var MAX_ROWS = 500
 var MAX_EVENTS = 20
 var MAX_TEXT = 160
 
@@ -63,7 +63,8 @@ function row(r) {
     level: level(r.level),
     whitelisted: r.whitelisted === true,
     known: r.known === true,
-    reasons: text(r.reasons, 240)
+    reasons: text(r.reasons, 400),
+    sig: text(r.sig, 120)
   }
 }
 
@@ -193,4 +194,70 @@ function peer(item) {
 
 function secondsAgo(nowSec, ts) {
   return Math.max(0, Math.round(nowSec - ts))
+}
+
+// ───────────────────────── console ─────────────────────────
+
+// The console's views, in Tab order.
+var VIEWS = ["all", "threats", "in", "listen", "out"]
+
+function inView(r, view) {
+  if (view === "threats") return r.score >= THREAT_SCORE
+  if (view === "in" || view === "listen" || view === "out") return r.dir === view
+  return true
+}
+
+// Case-insensitive substring match over everything a row shows.
+function matches(r, query) {
+  var q = String(query || "").trim().toLowerCase()
+  if (q === "") return true
+  var hay = [r.proc, r.proto, r.dir, endpoint(r.laddr, r.lport), endpoint(r.raddr, r.rport), r.reasons, r.level]
+  return hay.join(" ").toLowerCase().indexOf(q) >= 0
+}
+
+function viewRows(state, view, query) {
+  if (!state) return []
+  return state.rows.filter(function(r) { return inView(r, view) && matches(r, query) })
+}
+
+// How many rows each view holds (before the text filter), for the tab labels.
+function viewCounts(state) {
+  var counts = {}
+  VIEWS.forEach(function(v) { counts[v] = 0 })
+  if (!state) return counts
+  state.rows.forEach(function(r) {
+    VIEWS.forEach(function(v) { if (inView(r, v)) counts[v]++ })
+  })
+  return counts
+}
+
+function nextView(view, delta) {
+  var i = VIEWS.indexOf(view)
+  if (i < 0) i = 0
+  return VIEWS[(i + delta + VIEWS.length) % VIEWS.length]
+}
+
+// Keep a selection index inside a list that may have shrunk.
+function clampIndex(index, count) {
+  if (count <= 0) return 0
+  return Math.max(0, Math.min(count - 1, index))
+}
+
+// A row's identity across refreshes, so the selection follows the socket
+// rather than staying on a position whose contents change every cycle.
+function rowKey(r) {
+  if (!r) return ""
+  return [r.proto, r.laddr, r.lport, r.raddr, r.rport, r.dir].join("|")
+}
+
+function indexOfKey(rows, key) {
+  if (!key) return -1
+  for (var i = 0; i < rows.length; i++) if (rowKey(rows[i]) === key) return i
+  return -1
+}
+
+// Reasons arrive joined with " · "; the console lists them one per line.
+function reasonList(r) {
+  if (!r || !r.reasons) return []
+  return r.reasons.split(" · ").filter(function(x) { return x !== "" }).slice(0, 8)
 }
