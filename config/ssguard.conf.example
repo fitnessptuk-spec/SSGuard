@@ -5,6 +5,8 @@
 #    ~/.config/ssguard/ssguard.conf   (dla użytkownika)
 #    /etc/ssguard/ssguard.conf        (systemowo, dla usługi)
 #  Kolejność szukania: ./ssguard.conf → ~/.config/… → /etc/…
+#  root (sudo / usługa) czyta TYLKO /etc/ssguard/ssguard.conf, a plik musi
+#  należeć do roota i nie być zapisywalny przez innych (chmod 644).
 # ─────────────────────────────────────────────────────────────────
 
 [watch]
@@ -13,18 +15,29 @@ interval = 2
 # minimalny wynik zagrożenia (0-10+) wywołujący ALERT
 # skala: 1-2 INFO, 3-5 OSTRZEŻENIE, 6+ KRYTYCZNY
 alert_threshold = 3
+# plik stanu JSON dla widżetów (np. paska Omarchy); puste = wyłączony
+# domyślnie: /run/ssguard/state.json (root) lub $XDG_RUNTIME_DIR/ssguard/state.json
+#state_file =
 
 [whitelist]
 # lokalne porty usług, które TY postawiłeś (brak alarmu „przychodzące z Internetu”)
 ports = 22
 # zaufane sieci/IP zdalne – ruch z nich i do nich nie podnosi wyniku sieciowego
 remote_cidrs = 127.0.0.0/8, 10.0.0.0/8, 172.16.0.0/12, 192.168.0.0/16, fe80::/10, ::1/128
-# procesy, które znasz i ufasz (nazwa z `ss -p`, małe litery)
+# procesy, które znasz i ufasz: nazwa (musi pasować też do pliku wykonywalnego,
+# więc proces nie podszyje się zmianą własnej nazwy) albo pełna ścieżka exe
 processes = firefox, chromium, sshd, systemd-resolve, NetworkManager
 
 [rules]
 # on = alarmuj także zwykły ruch w sieci lokalnej (więcej szumu)
 paranoid = off
+
+[baseline]
+# baza wiedzy o normalnym ruchu – zbierana przez `ssguard --learn`
+# znane wzorce nie podbijają części sieciowej wyniku (czerwone flagi procesu zawsze działają)
+enabled = on
+# domyślnie: /var/lib/ssguard/baseline.json (root) lub ~/.local/state/ssguard/baseline.json
+#file =
 
 [alerts]
 # „dzwonek” w terminalu przy alercie
@@ -35,6 +48,11 @@ notify_threshold = 4
 # minimalny odstęp między powiadomieniami o tym samym źródle (sekundy)
 notify_cooldown = 120
 # log JSONL wszystkich zdarzeń (puste = wyłączony)
-log_file = ~/.local/state/ssguard/events.jsonl
+# domyślnie: /var/log/ssguard/events.jsonl (root) lub ~/.local/state/ssguard/events.jsonl
+#log_file =
+# rotacja: po przekroczeniu rozmiaru (MB) log przechodzi w .1, .2 …; tyle starych zostaje
+log_max_mb = 10
+log_keep = 3
 # opcjonalny własny skrypt wywoływany przy ALERT; dostaje JSON zdarzenia na stdin
+# jako root: skrypt i wszystkie katalogi nad nim muszą należeć do roota (bez zapisu dla innych)
 hook =

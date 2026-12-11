@@ -6,4 +6,4 @@ z katalogów tymczasowych, usunięte binarki) i alarmuje: kolorowy terminal,
 powiadomienia desktopowe, log JSONL oraz opcjonalny zewnętrzny hook.
 """
 
-__version__ = "1.0.0"
+__version__ = "1.1.0"
