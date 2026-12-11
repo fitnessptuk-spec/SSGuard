@@ -54,6 +54,12 @@ install_all() {
   fi
 
   echo "[✓] installed: $BIN/ssguard"
+
+  # an installed service still runs the previous version until it restarts
+  if [ "$MODE" = "system" ] && [ "$SERVICE" != "1" ] && systemctl is-active --quiet ssguard.service 2>/dev/null; then
+    $SUDO systemctl restart ssguard.service
+    echo "[✓] restarted the running ssguard service so it uses the new version"
+  fi
   if [ "$SERVICE" = "1" ]; then
     if [ "$MODE" = "user" ]; then
       echo "[!] --service only works for a system-wide install – skipping"
@@ -69,8 +75,10 @@ install_all() {
 install_service() {
   $SUDO install -m 0644 "$REPO/packaging/ssguard.service" /etc/systemd/system/ssguard.service
   $SUDO systemctl daemon-reload
-  $SUDO systemctl enable --now ssguard.service
-  echo "[✓] systemd service started – watch it with: journalctl -u ssguard -f"
+  $SUDO systemctl enable ssguard.service
+  # restart, not just start: a service that is already running keeps the old code otherwise
+  $SUDO systemctl restart ssguard.service
+  echo "[✓] systemd service (re)started – watch it with: journalctl -u ssguard -f"
 }
 
 uninstall_all() {
