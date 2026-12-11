@@ -5,6 +5,21 @@ detects **new connections and new listening ports**, scores the risk with rules
 (Internet, suspicious ports, processes running from `/tmp`, deleted binaries) and **alerts**:
 coloured terminal, desktop notifications, a JSONL log and, optionally, your own script.
 
+![SSGuard network console on Omarchy](docs/screenshots/console.png)
+
+<p align="center"><sub>The full-screen network console (<code>Super + Ctrl + G</code> on Omarchy)</sub></p>
+
+<table>
+  <tr>
+    <td width="38%"><img src="docs/screenshots/hud.png" alt="The HUD card that opens from the shield on the bar"></td>
+    <td><img src="docs/screenshots/terminal.png" alt="The live view in a terminal"></td>
+  </tr>
+  <tr>
+    <td align="center"><sub>The HUD from the shield on the Omarchy bar</sub></td>
+    <td align="center"><sub>The live view in any terminal (<code>ssguard</code>)</sub></td>
+  </tr>
+</table>
+
 ```text
 SSGUARD ▏ Mon, 02 Nov 2026 16:03:22 ▏ sockets: 42 ▏ listeners: 14 ▏ inbound: 1 ▏ alerts this session: 2
 ────────────────────────────────────────────────────────────────────────────────
