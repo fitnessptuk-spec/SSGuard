@@ -35,6 +35,10 @@ def default_state_file() -> str:
     return f"{runtime}/ssguard/state.json"
 
 
+def default_geo_dir() -> str:
+    return "/var/lib/ssguard/geo" if _is_root() else "~/.local/state/ssguard/geo"
+
+
 def default_baseline_file() -> str:
     return "/var/lib/ssguard/baseline.json" if _is_root() else "~/.local/state/ssguard/baseline.json"
 
@@ -60,6 +64,11 @@ class Config:
     learn: bool = False
     baseline: set = field(default_factory=set)   # filled in at runtime
     hook: str = ""
+    # context for sockets and events (intel.py)
+    geo: bool = True              # country/city/ASN from the local DB-IP Lite databases
+    geo_dir: str = field(default_factory=default_geo_dir)
+    reverse_dns: bool = True      # host names of remote addresses (PTR)
+    packages: bool = True         # which package installed the program
 
 
 def _split(raw: str):
@@ -168,6 +177,12 @@ def load_config(explicit=None) -> Config:
     b = sec("baseline")
     cfg.use_baseline = _truthy(b.get("enabled"), cfg.use_baseline)
     cfg.baseline_file = (b.get("file", cfg.baseline_file) or "").strip()
+
+    i = sec("intel")
+    cfg.geo = _truthy(i.get("geo"), cfg.geo)
+    cfg.geo_dir = (i.get("geo_dir", cfg.geo_dir) or "").strip() or default_geo_dir()
+    cfg.reverse_dns = _truthy(i.get("reverse_dns"), cfg.reverse_dns)
+    cfg.packages = _truthy(i.get("packages"), cfg.packages)
 
     a = sec("alerts")
     cfg.terminal_bell = _truthy(a.get("terminal_bell"), cfg.terminal_bell)

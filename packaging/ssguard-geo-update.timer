@@ -1,0 +1,11 @@
+[Unit]
+Description=SSGuard – monthly refresh of the offline IP location databases
+
+[Timer]
+# DB-IP publishes the new month's databases during the first days of the month
+OnCalendar=*-*-04 03:00
+RandomizedDelaySec=12h
+Persistent=true
+
+[Install]
+WantedBy=timers.target

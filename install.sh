@@ -79,14 +79,30 @@ install_service() {
   # restart, not just start: a service that is already running keeps the old code otherwise
   $SUDO systemctl restart ssguard.service
   echo "[✓] systemd service (re)started – watch it with: journalctl -u ssguard -f"
+
+  # offline IP location databases (DB-IP Lite), refreshed monthly
+  $SUDO install -m 0644 "$REPO/packaging/ssguard-geo-update.service" /etc/systemd/system/ssguard-geo-update.service
+  $SUDO install -m 0644 "$REPO/packaging/ssguard-geo-update.timer" /etc/systemd/system/ssguard-geo-update.timer
+  $SUDO systemctl daemon-reload
+  $SUDO systemctl enable --now ssguard-geo-update.timer
+  if [ ! -f /var/lib/ssguard/geo/dbip-asn-lite.mmdb ]; then
+    # first download (~65 MB) in the background; SSGuard shows locations once it lands
+    $SUDO systemctl start --no-block ssguard-geo-update.service
+    echo "[i] downloading the IP location databases in the background (~65 MB)"
+    echo "    progress: journalctl -u ssguard-geo-update -f"
+  fi
 }
 
 uninstall_all() {
   if [ -f /etc/systemd/system/ssguard.service ]; then
     $SUDO systemctl disable --now ssguard.service 2>/dev/null || true
     $SUDO rm -f /etc/systemd/system/ssguard.service
-    $SUDO systemctl daemon-reload 2>/dev/null || true
   fi
+  if [ -f /etc/systemd/system/ssguard-geo-update.timer ]; then
+    $SUDO systemctl disable --now ssguard-geo-update.timer 2>/dev/null || true
+    $SUDO rm -f /etc/systemd/system/ssguard-geo-update.timer /etc/systemd/system/ssguard-geo-update.service
+  fi
+  $SUDO systemctl daemon-reload 2>/dev/null || true
   $SUDO rm -rf "$LIB"
   $SUDO rm -f "$BIN/ssguard"
   echo "[✓] uninstalled (config in $CONF_DIR was kept)"

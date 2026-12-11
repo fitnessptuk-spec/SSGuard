@@ -39,6 +39,23 @@ enabled = on
 # default: /var/lib/ssguard/baseline.json (root) or ~/.local/state/ssguard/baseline.json
 #file =
 
+[intel]
+# context shown for connections and events (bar widget, console, logs);
+# every lookup happens on this machine
+#
+# country / city / network owner (ASN) from the free DB-IP Lite databases,
+# downloaded with `sudo ssguard --update-geo` (the service installer sets up a
+# monthly timer). IP Geolocation by DB-IP (https://db-ip.com), CC BY 4.0
+geo = on
+# default: /var/lib/ssguard/geo (root) or ~/.local/state/ssguard/geo
+#geo_dir =
+# host names of remote addresses (reverse DNS through your normal resolver).
+# Note: whoever runs the DNS for an address can see that it was looked up.
+reverse_dns = on
+# which package installed the program (pacman / dpkg / rpm); a program that
+# belongs to no package is worth a closer look
+packages = on
+
 [alerts]
 # terminal bell on an alert
 terminal_bell = on

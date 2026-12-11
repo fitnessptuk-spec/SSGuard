@@ -13,7 +13,8 @@ from .baseline import Baseline
 from .config import load_config
 from .snapshot import run_snapshot
 from .ui import UI
-from .watcher import Watcher, build_view, public_row
+from .intel import Intel
+from .watcher import Watcher, build_view, enrich_rows, public_row
 
 EXAMPLES = """\
 examples:
@@ -25,6 +26,7 @@ examples:
   sudo ssguard -t 1 --paranoid          sensitive mode: also alert on LAN traffic
   sudo ssguard --whitelist-port 22,2049 no inbound alerts for ports 22 and 2049
   sudo ssguard --learn                  learning mode: record normal traffic (e.g. for a day)
+  sudo ssguard --update-geo             download the offline IP location databases (DB-IP Lite)
 """
 
 
@@ -67,6 +69,10 @@ def build_parser() -> argparse.ArgumentParser:
     p.add_argument("--no-log", action="store_true", help="disable logging to a file")
     p.add_argument("--no-notify", action="store_true", help="disable desktop notifications")
     p.add_argument("--no-color", action="store_true", help="disable ANSI colours")
+    p.add_argument("--update-geo", action="store_true",
+                   help="download/refresh the offline IP location databases and exit")
+    p.add_argument("--force", action="store_true",
+                   help="with --update-geo: download even if the databases are recent")
     return p
 
 
@@ -108,6 +114,9 @@ def cmd_snapshot(cfg, color: bool, as_json: bool) -> int:
     socks = run_snapshot()
     rows, _, _, _, _ = build_view(socks, cfg)
     if as_json:
+        intel = Intel(cfg, background=False)   # geolocation only: no waiting for DNS
+        enrich_rows(rows, intel)
+        intel.close()
         out = [public_row(r) for r in rows]
         print(json.dumps(out, ensure_ascii=False, indent=2))
         return 0
@@ -133,6 +142,9 @@ def main(argv=None) -> int:
     log_file = "" if args.no_log else (args.log_file or cfg.log_file)
     state_file = "" if args.no_state else (args.state_file or cfg.state_file)
 
+    if args.update_geo:
+        from .geoupdate import main as update_geo
+        return update_geo(cfg, force=args.force)
     if args.json or args.once:
         return cmd_snapshot(cfg, color=color, as_json=args.json)
     mode = args.mode or ("live" if sys.stdout.isatty() else "stream")

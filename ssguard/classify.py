@@ -63,6 +63,14 @@ class Assessment:
     whitelisted: bool = False
     known: bool = False          # signature is in the baseline (learning mode)
     proc_score: int = 0          # process part (red flags)
+    # why the score is what it is: [code, points, reason] – code is stable
+    # (for translations and explanations), reason is the English text
+    breakdown: list = field(default_factory=list)
+
+    def add(self, code: str, points: int, reason: str) -> int:
+        self.reasons.append(reason)
+        self.breakdown.append([code, points, reason])
+        return points
 
     @property
     def level(self) -> str:
@@ -175,6 +183,7 @@ def classify_direction(sock, listen_ports: set, listen_keys: set) -> str:
 
 
 # reasons belonging to the network part (removed for whitelisted/known sockets)
+NET_CODES = ("internet", "inbound_internet", "suspect_port", "lan")
 NET_REASONS = ("public remote address", "inbound connection from the Internet",
                "suspicious remote port", "local network/LAN traffic")
 
@@ -189,52 +198,45 @@ def assess(sock, direction: str, cfg) -> Assessment:
     # ---------------- network part ----------------
     if ip is not None:
         if ip.is_global:
-            a.reasons.append("public remote address (Internet)")
-            net_score += 2
+            net_score += a.add("internet", 2, "public remote address (Internet)")
             if direction == "in" and sock.lport not in cfg.whitelist_ports:
-                net_score += 2
-                a.reasons.append(f"inbound connection from the Internet to port {sock.lport}")
+                net_score += a.add("inbound_internet", 2,
+                                   f"inbound connection from the Internet to port {sock.lport}")
             desc = SUSPECT_REMOTE_PORTS.get(sock.rport)
             if desc:
-                net_score += 3
-                a.reasons.append(f"suspicious remote port {sock.rport} ({desc})")
+                net_score += a.add("suspect_port", 3, f"suspicious remote port {sock.rport} ({desc})")
         elif cfg.paranoid and not ip.is_loopback:
-            net_score += 1
-            a.reasons.append("local network/LAN traffic (paranoid mode)")
+            net_score += a.add("lan", 1, "local network/LAN traffic (paranoid mode)")
 
     # ---------------- process part ----------------
     for p in sock.processes:
         exe_l = (p.exe or "").lower()
         cwd_l = (p.cwd or "").lower()
         if is_memfd(p):
-            proc_score += 6
-            a.reasons.append(
+            proc_score += a.add(
+                "memfd", 6,
                 f"process running from memory (memfd, pid {p.pid}, {p.name}) – fileless malware technique")
         elif p.exe_deleted:
             if replaced_by_update(p):
                 a.tags.append("updated")
-                a.reasons.append(
-                    f"binary replaced on disk – probably a package upgrade (pid {p.pid}, {p.name}); "
-                    f"restart the program")
+                a.add("updated", 0,
+                      f"binary replaced on disk – probably a package upgrade (pid {p.pid}, {p.name}); "
+                      f"restart the program")
             else:
-                proc_score += 5
-                a.reasons.append(
-                    f"binary deleted from disk while running (pid {p.pid}, {p.name}) – typical of malware"
-                )
+                proc_score += a.add(
+                    "deleted", 5,
+                    f"binary deleted from disk while running (pid {p.pid}, {p.name}) – typical of malware")
         if any(exe_l.startswith(d) or cwd_l.startswith(d) for d in TEMP_DIRS):
             hit = next((d for d in TEMP_DIRS if exe_l.startswith(d)), None)
             shown = p.exe if (p.exe or "").lower().startswith(hit or "\0") else (p.cwd or p.exe)
-            proc_score += 4
-            a.reasons.append(f"process running from a temp directory ({shown}, pid {p.pid})")
+            proc_score += a.add("tempdir", 4, f"process running from a temp directory ({shown}, pid {p.pid})")
         names = {(p.name or "").lower(), exe_name(p)}
         hit_name = next((n for n in names if n in SUSPECT_PROCESS_NAMES), None)
         if hit_name:
-            proc_score += 4
-            a.reasons.append(f"suspicious tool as a process: {hit_name} (pid {p.pid})")
+            proc_score += a.add("tool", 4, f"suspicious tool as a process: {hit_name} (pid {p.pid})")
 
     if not sock.processes and os.geteuid() == 0:
-        proc_score += 2
-        a.reasons.append("could not determine the process owning this socket")
+        proc_score += a.add("noproc", 2, "could not determine the process owning this socket")
     # without root, missing processes are normal – just a hint in the UI
 
     # ---------------- whitelist / baseline (network part) ----------------
@@ -249,6 +251,7 @@ def assess(sock, direction: str, cfg) -> Assessment:
     if a.whitelisted or a.known:
         net_score = 0
         a.reasons = [r for r in a.reasons if not r.startswith(NET_REASONS)]
+        a.breakdown = [b for b in a.breakdown if b[0] not in NET_CODES]
 
     a.proc_score = proc_score
     a.score = net_score + proc_score

@@ -29,6 +29,9 @@ class Event:
     process: str = ""
     reasons: list = field(default_factory=list)
     tags: list = field(default_factory=list)
+    breakdown: list = field(default_factory=list)   # [code, points, reason]
+    peer_info: dict = field(default_factory=dict)   # intel.Intel.peer()
+    proc_info: dict = field(default_factory=dict)   # intel.Intel.process()
 
     def to_dict(self) -> dict:
         d = asdict(self)

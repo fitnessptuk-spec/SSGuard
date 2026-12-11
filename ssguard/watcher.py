@@ -14,6 +14,7 @@ from .alerts import Alerter
 from .baseline import Baseline
 from .classify import assess, classify_direction, level_for, signature
 from .events import Event
+from .intel import Intel
 from .snapshot import run_snapshot
 from .ui import UI
 
@@ -46,15 +47,18 @@ def _row(sock, direction: str, a) -> dict:
         "reasons": " · ".join(a.reasons),
         "known": a.known,
         "sig": signature(sock, direction),
+        "breakdown": a.breakdown,
         "assess": a,
+        "sock": sock,
     }
 
 
-def bump(row, points: int, reason: str) -> None:
+def bump(row, points: int, reason: str, code: str = "other") -> None:
     """Add points to a row and its assessment (e.g. for a new listener)."""
     a = row["assess"]
     a.score += points
     a.reasons.insert(0, reason)
+    a.breakdown.insert(0, [code, points, reason])
     row["score"] = a.score
     row["level"] = level_for(a.score)
     row["reasons"] = " · ".join(a.reasons)
@@ -67,9 +71,39 @@ def sort_rows(rows) -> None:
     rows.sort(key=lambda r: (-r["score"], _DIR_ORDER.get(r["dir"], 3), r["lport"]))
 
 
+_INTERNAL = ("assess", "sock")
+
+
 def public_row(r) -> dict:
     """A row without internal objects – for JSON (--json, state.json)."""
-    return {k: v for k, v in r.items() if k != "assess"}
+    return {k: v for k, v in r.items() if k not in _INTERNAL}
+
+
+def enrich_rows(rows, intel) -> None:
+    """Add peer_info / proc_info to rows (after the score is final).
+
+    The command line is only collected for rows at WARN or above: the state
+    file is readable by every local user.
+    """
+    if intel is None:
+        return
+    for r in rows:
+        s = r["sock"]
+        if r["dir"] == "listen":
+            r["peer_info"] = {"scope": "any"} if s.rport == 0 else intel.peer(s.raddr, s.rport, s.proto)
+            svc = intel.peer("*", s.lport, s.proto).get("service")
+            if svc:
+                r["peer_info"]["service"] = svc
+        else:
+            port = s.lport if r["dir"] == "in" else s.rport
+            info = intel.peer(s.raddr, s.rport, s.proto)
+            svc = intel.peer("*", port, s.proto).get("service")
+            info.pop("service", None)
+            if svc:
+                info["service"] = svc
+            r["peer_info"] = info
+        detailed = r["score"] >= 3
+        r["proc_info"] = intel.process(s.processes[0], detailed) if s.processes else {}
 
 
 def build_view(socks, cfg):
@@ -115,6 +149,7 @@ class Watcher:
         self.started = time.time()
         self.state_file = state_file if state_file is not None else cfg.state_file
         self._state_broken = False
+        self.intel = Intel(cfg)
         self.baseline = Baseline(cfg.baseline_file) if (cfg.use_baseline or cfg.learn) else None
         if self.baseline is not None:
             self.baseline.load()
@@ -127,14 +162,19 @@ class Watcher:
     def _event(self, sock, row, kind) -> Event:
         a = row["assess"]
         level = "INFO" if kind in ("CLOSED", "LISTEN_CLOSED") else a.level
-        return Event(
+        if kind in ("NEW", "ALERT") and row["dir"] != "listen":
+            self.intel.note_new_connection(sock.raddr)
+        ev = Event(
             ts=time.time(), kind=kind, level=level, score=a.score,
             proto=sock.proto, state=sock.state,
             laddr=sock.laddr, lport=sock.lport,
             raddr=sock.raddr, rport=sock.rport,
             direction=row["dir"], process=row["proc"],
             reasons=list(a.reasons), tags=list(a.tags),
+            breakdown=[list(b) for b in a.breakdown],
         )
+        ev.row = row          # filled in with peer/process info once the row is enriched
+        return ev
 
     def _diff(self, conn_map, listener_map) -> list:
         """Compare the current snapshot with the previous one and return events."""
@@ -162,9 +202,9 @@ class Watcher:
                 a = row["assess"]
                 if s.lport not in cfg.whitelist_ports and not a.known:
                     if s.laddr in ("0.0.0.0", "::", "*"):
-                        bump(row, 3, f"new listener on any address (port {s.lport})")
+                        bump(row, 3, f"new listener on any address (port {s.lport})", "new_listener_any")
                     else:
-                        bump(row, 1, f"new listener (port {s.lport})")
+                        bump(row, 1, f"new listener (port {s.lport})", "new_listener")
                 kind = "ALERT" if self._alerting(cfg, a) else "NEW_LISTEN"
                 events.append(self._event(s, row, kind))
         # listeners: gone
@@ -203,6 +243,7 @@ class Watcher:
             "is_root": self.is_root,
             "learning": bool(self.cfg.learn),
             "baseline_size": len(self.baseline.sigs) if self.baseline else 0,
+            "geo": self.intel.geo_info,
             "error": self.ss_error,
             "stats": self._stats(rows),
             "worst_score": worst,
@@ -254,6 +295,7 @@ class Watcher:
         self.prev_conns = conn_map
         self.prev_listens = listener_map
         self._learn(rows)
+        enrich_rows(rows, self.intel)
         self._write_state(rows)
 
         if self.mode == "live":
@@ -286,8 +328,13 @@ class Watcher:
                 self.prev_conns = conn_map
                 self.prev_listens = listener_map
                 self._learn(rows)
+                enrich_rows(rows, self.intel)
 
                 for ev in events:
+                    row = getattr(ev, "row", None)
+                    if row is not None:
+                        ev.peer_info = dict(row.get("peer_info") or {})
+                        ev.proc_info = dict(row.get("proc_info") or {})
                     self.alerter.emit(ev)
                     if ev.kind == "ALERT":
                         self.session_alerts += 1
@@ -310,6 +357,7 @@ class Watcher:
                 sys.stdout.write("\x1b[?25h\x1b[?1049l")
                 sys.stdout.flush()
             self.alerter.close()
+            self.intel.close()
             if self.baseline is not None and cfg.learn:
                 self.baseline.save()
                 print(f"\n🎓 baseline: {len(self.baseline.sigs)} known patterns → {self.baseline.path}")
