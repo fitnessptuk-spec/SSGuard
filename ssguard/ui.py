@@ -41,7 +41,7 @@ class UI:
         return self.c(line, LEVEL_CODES.get(ev.level, "0"))
 
     def render_live(self, rows, recent, stats, width, interval,
-                    is_root, footer=True, header_error=None) -> str:
+                    is_root, footer=True, header_error=None, learning=False) -> str:
         height = shutil.get_terminal_size((120, 30)).lines
         lines = []
         stamp = time.strftime("%a, %d %b %Y %H:%M:%S")
@@ -54,6 +54,9 @@ class UI:
         lines.append("─" * width)
         if header_error:
             lines.append(self.c(f"[!] {header_error}", "33"))
+        if learning:
+            lines.append(self.c(
+                "🎓 tryb nauki – zapamiętuję normalny ruch (≈ = znany wzorzec, ✓ = whitelista)", "36"))
         if not is_root:
             lines.append(self.c(
                 "ℹ  bez roota widzisz tylko własne procesy – uruchom przez sudo, aby zobaczyć wszystkich",
@@ -69,14 +72,15 @@ class UI:
 
         max_rows = max(5, height - 12)
         for r in rows[:max_rows]:
-            label = LEVEL_LABELS.get(r["level"], r["level"]) + (" ✓" if r["whitelisted"] else "")
-            code = ("32" if (r["whitelisted"] and r["level"] == "INFO")
+            label = LEVEL_LABELS.get(r["level"], r["level"]) + (
+                " ✓" if r["whitelisted"] else (" ≈" if r.get("known") else ""))
+            code = ("32" if ((r["whitelisted"] or r.get("known")) and r["level"] == "INFO")
                     else LEVEL_CODES.get(r["level"], "0"))
             base = (f"{r['proto']:<4} {trunc(r['local'], 21):<21} {trunc(r['peer'], 21):<21} "
                     f"{DIR_LABELS.get(r['dir'], r['dir']):<10} "
-                    f"{trunc(r['proc'], 22):<22} {label:<12}")
+                    f"{trunc(r['proc'], 22):<22} {label:<12} ")
             if show_reasons:
-                base += trunc(r["reasons"], max(10, width - 92))
+                base += trunc(r["reasons"], max(10, width - 93))
             lines.append(self.c(base, code))
         hidden = len(rows) - max_rows
         if hidden > 0:

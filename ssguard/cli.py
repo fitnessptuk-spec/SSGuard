@@ -9,10 +9,11 @@ import shutil
 import sys
 
 from . import __version__
+from .baseline import Baseline
 from .config import load_config
 from .snapshot import run_snapshot
 from .ui import UI
-from .watcher import Watcher, build_view
+from .watcher import Watcher, build_view, public_row
 
 EXAMPLES = """\
 przykłady:
@@ -23,6 +24,7 @@ przykłady:
   ssguard --mode stream                 zdarzenia linia po linii (dla journal/systemd)
   sudo ssguard -t 1 --paranoid          czuły tryb: alarmuj także ruch z LAN-u
   sudo ssguard --whitelist-port 22,2049 port 22 i 2049 bez alarmów przychodzących
+  sudo ssguard --learn                  tryb nauki: zapamiętaj normalny ruch (np. przez dobę)
 """
 
 
@@ -54,6 +56,13 @@ def build_parser() -> argparse.ArgumentParser:
                    help="zaufane procesy, np. firefox,sshd")
     p.add_argument("--whitelist-cidr", action="append", metavar="SIECI",
                    help="zaufane sieci zdalne, np. 192.168.0.0/16")
+    p.add_argument("--learn", action="store_true",
+                   help="tryb nauki: dopisuj normalny ruch do bazy wiedzy")
+    p.add_argument("--no-baseline", action="store_true",
+                   help="ignoruj bazę wiedzy (oceniaj wszystko od zera)")
+    p.add_argument("--baseline-file", help="plik bazy wiedzy (nadpisuje konfigurację)")
+    p.add_argument("--state-file", help="plik stanu JSON dla widżetów (nadpisuje konfigurację)")
+    p.add_argument("--no-state", action="store_true", help="nie zapisuj pliku stanu")
     p.add_argument("--log-file", help="plik loga JSONL (nadpisuje konfigurację)")
     p.add_argument("--no-log", action="store_true", help="wyłącz logowanie do pliku")
     p.add_argument("--no-notify", action="store_true", help="wyłącz powiadomienia desktopowe")
@@ -70,6 +79,12 @@ def _apply_overrides(cfg, args) -> None:
         cfg.paranoid = True
     if args.no_notify:
         cfg.notify = False
+    if args.learn:
+        cfg.learn = True
+    if args.no_baseline:
+        cfg.use_baseline = False
+    if args.baseline_file:
+        cfg.baseline_file = args.baseline_file
     for spec in args.whitelist_port or []:
         cfg.whitelist_ports |= {int(x) for x in spec.split(",") if x.strip().isdigit()}
     for spec in args.whitelist_process or []:
@@ -86,10 +101,14 @@ def _apply_overrides(cfg, args) -> None:
 
 
 def cmd_snapshot(cfg, color: bool, as_json: bool) -> int:
+    if cfg.use_baseline:
+        bl = Baseline(cfg.baseline_file)
+        bl.load()
+        cfg.baseline = bl.sigs
     socks = run_snapshot()
     rows, _, _, _, _ = build_view(socks, cfg)
     if as_json:
-        out = [{k: v for k, v in r.items() if k != "assess"} for r in rows]
+        out = [public_row(r) for r in rows]
         print(json.dumps(out, ensure_ascii=False, indent=2))
         return 0
     size = shutil.get_terminal_size((120, 30))
@@ -111,9 +130,11 @@ def main(argv=None) -> int:
     _apply_overrides(cfg, args)
 
     color = sys.stdout.isatty() and not args.no_color
-    log_file = None if args.no_log else (args.log_file or cfg.log_file)
+    log_file = "" if args.no_log else (args.log_file or cfg.log_file)
+    state_file = "" if args.no_state else (args.state_file or cfg.state_file)
 
     if args.json or args.once:
         return cmd_snapshot(cfg, color=color, as_json=args.json)
     mode = args.mode or ("live" if sys.stdout.isatty() else "stream")
-    return Watcher(cfg, mode=mode, color=color, log_file=log_file).run()
+    return Watcher(cfg, mode=mode, color=color, log_file=log_file,
+                   state_file=state_file).run()

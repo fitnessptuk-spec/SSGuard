@@ -6,9 +6,11 @@ pakietu iproute2 (wiele buildów nie ma opcji --json).
 from __future__ import annotations
 
 import os
+import pwd
 import re
 import subprocess
 from dataclasses import dataclass, field
+from functools import lru_cache
 
 # users:(("nazwa",pid=123,fd=4)) – wiele procesów po przecinku
 _PROC_RE = re.compile(r'\("((?:[^"\\]|\\.)*)",pid=(\d+),fd=\d+')
@@ -103,12 +105,16 @@ def enrich_process(pid: int, name: str) -> Process:
     except OSError:
         pass
     if p.uid is not None:
-        try:
-            import pwd
-            p.user = pwd.getpwuid(p.uid).pw_name
-        except (KeyError, ImportError):
-            p.user = str(p.uid)
+        p.user = _user_name(p.uid)
     return p
+
+
+@lru_cache(maxsize=256)
+def _user_name(uid: int) -> str:
+    try:
+        return pwd.getpwuid(uid).pw_name
+    except KeyError:
+        return str(uid)
 
 
 def parse_ss_output(text: str, enrich: bool = True) -> list:
