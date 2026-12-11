@@ -50,7 +50,7 @@ On [Omarchy](https://omarchy.org) this repository is also a shell plugin:
 Install the plugin and the daemon:
 
 ```bash
-omarchy plugin add https://github.com/<user>/ssguard.git --enable   # the widget, on the bar
+omarchy plugin add https://github.com/fitnessptuk-spec/SSGuard.git --enable   # the widget, on the bar
 cd ~/.config/omarchy/plugins/snax2.ssguard && make service           # the daemon (asks for sudo)
 ```
 

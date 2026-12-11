@@ -40,7 +40,7 @@ The repository root is the plugin folder (it holds `manifest.json`), so Omarchy 
 install it straight from git:
 
 ```bash
-omarchy plugin add https://github.com/<user>/ssguard.git --enable
+omarchy plugin add https://github.com/fitnessptuk-spec/SSGuard.git --enable
 cd ~/.config/omarchy/plugins/snax2.ssguard
 make service        # the daemon, as a systemd service (asks for sudo)
 ```
