@@ -1,0 +1,49 @@
+{
+  "status.secure": "Bezpiecznie",
+  "status.warning": "Uwaga",
+  "status.critical": "Zagrożenie",
+  "status.learning": "Nauka",
+  "status.offline": "Wyłączony",
+  "status.error": "Błąd",
+  "tooltip.summary": "SSGuard · %1 · gniazda: %2 · nasłuchy: %3",
+  "tooltip.offline": "SSGuard · daemon nie działa",
+  "tooltip.unseen": {
+    "one": "%1 nowy alarm – kliknij, aby sprawdzić",
+    "few": "%1 nowe alarmy – kliknij, aby sprawdzić",
+    "many": "%1 nowych alarmów – kliknij, aby sprawdzić",
+    "other": "%1 nowego alarmu – kliknij, aby sprawdzić"
+  },
+  "hud.mode.root": "pełny widok",
+  "hud.mode.user": "tylko własne procesy",
+  "hud.learning": "tryb nauki",
+  "stat.sockets": "Gniazda",
+  "stat.listeners": "Nasłuchy",
+  "stat.inbound": "Wejściowe",
+  "stat.alerts": "Alarmy",
+  "hud.threatLevel": "Poziom zagrożenia",
+  "hud.threats": "Największe zagrożenia",
+  "hud.noThreats": "Brak zagrożeń",
+  "hud.events": "Ostatnie zdarzenia",
+  "hud.noEvents": "Cisza – brak zdarzeń",
+  "kind.NEW": "Nowe",
+  "kind.CLOSED": "Koniec",
+  "kind.NEW_LISTEN": "Otwarty",
+  "kind.LISTEN_CLOSED": "Koniec",
+  "kind.ALERT": "Alarm",
+  "footer.updated": {
+    "one": "odświeżono %1 sekundę temu",
+    "few": "odświeżono %1 sekundy temu",
+    "many": "odświeżono %1 sekund temu",
+    "other": "odświeżono %1 sekundy temu"
+  },
+  "footer.baseline": {
+    "one": "%1 znany wzorzec",
+    "few": "%1 znane wzorce",
+    "many": "%1 znanych wzorców",
+    "other": "%1 znanego wzorca"
+  },
+  "action.live": "Widok live",
+  "offline.title": "Daemon SSGuard nie działa",
+  "offline.hint": "Uruchom go: sudo systemctl start ssguard",
+  "error.title": "Monitor zgłosił błąd"
+}

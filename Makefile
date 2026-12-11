@@ -1,4 +1,7 @@
-.PHONY: install user-install service test clean
+.PHONY: install user-install service plugin plugin-remove test clean
+
+PLUGIN_ID := snax2.ssguard
+PLUGIN_DIR := $(HOME)/.config/omarchy/plugins/$(PLUGIN_ID)
 
 # system-wide install (asks for sudo)
 install:
@@ -12,9 +15,22 @@ user-install:
 service:
 	sudo ./install.sh --service
 
-# unit tests
+# Omarchy bar widget: copy the plugin into the shell's plugin folder and put it on the bar
+plugin:
+	rm -rf "$(PLUGIN_DIR)"
+	mkdir -p "$(PLUGIN_DIR)"
+	cp -r omarchy-plugin/. "$(PLUGIN_DIR)/"
+	omarchy plugin validate "$(PLUGIN_DIR)"
+	omarchy bar put $(PLUGIN_ID) --section right
+
+plugin-remove:
+	-omarchy plugin disable $(PLUGIN_ID)
+	rm -rf "$(PLUGIN_DIR)"
+
+# unit tests (daemon in Python; plugin logic in Node when it is installed)
 test:
 	python3 -m unittest discover -s tests -v
+	@if command -v node >/dev/null; then node --test tests/plugin; else echo "node not found – skipping plugin tests"; fi
 
 clean:
 	find . -type d -name '__pycache__' -exec rm -rf {} + 2>/dev/null || true

@@ -1,0 +1,43 @@
+{
+  "status.secure": "Secure",
+  "status.warning": "Warning",
+  "status.critical": "Threat",
+  "status.learning": "Learning",
+  "status.offline": "Offline",
+  "status.error": "Error",
+  "tooltip.summary": "SSGuard · %1 · %2 sockets · %3 listeners",
+  "tooltip.offline": "SSGuard · daemon not running",
+  "tooltip.unseen": {
+    "one": "%1 new alert – click to review",
+    "other": "%1 new alerts – click to review"
+  },
+  "hud.mode.root": "full view",
+  "hud.mode.user": "own processes only",
+  "hud.learning": "learning mode",
+  "stat.sockets": "Sockets",
+  "stat.listeners": "Listeners",
+  "stat.inbound": "Inbound",
+  "stat.alerts": "Alerts",
+  "hud.threatLevel": "Threat level",
+  "hud.threats": "Top threats",
+  "hud.noThreats": "No threats right now",
+  "hud.events": "Recent events",
+  "hud.noEvents": "Quiet – no events yet",
+  "kind.NEW": "New",
+  "kind.CLOSED": "Closed",
+  "kind.NEW_LISTEN": "Open",
+  "kind.LISTEN_CLOSED": "Closed",
+  "kind.ALERT": "Alert",
+  "footer.updated": {
+    "one": "updated %1 second ago",
+    "other": "updated %1 seconds ago"
+  },
+  "footer.baseline": {
+    "one": "%1 known pattern",
+    "other": "%1 known patterns"
+  },
+  "action.live": "Live view",
+  "offline.title": "SSGuard daemon is not running",
+  "offline.hint": "Start it with: sudo systemctl start ssguard",
+  "error.title": "The monitor reported an error"
+}

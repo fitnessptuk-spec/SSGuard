@@ -1,0 +1,17 @@
+{
+  "schemaVersion": 1,
+  "id": "snax2.ssguard",
+  "name": "SSGuard",
+  "version": "1.0.0",
+  "author": "SnaX",
+  "description": "Live network intrusion monitor: a shield on the bar and a threat HUD, fed by the SSGuard daemon",
+  "kinds": ["bar-widget"],
+  "entryPoints": { "barWidget": "BarWidget.qml" },
+  "barWidget": {
+    "displayName": "SSGuard",
+    "description": "Network threat status from the SSGuard daemon",
+    "category": "System",
+    "allowMultiple": false,
+    "defaultSection": "right"
+  }
+}

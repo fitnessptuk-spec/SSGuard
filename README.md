@@ -36,6 +36,18 @@ RECENT EVENTS
   `--once` (single snapshot), `--json` (machine-readable snapshot)
 - 🧩 **Zero dependencies** — pure Python 3 (stdlib) + `ss` from iproute2
 
+## Omarchy bar widget
+
+On [Omarchy](https://omarchy.org) SSGuard comes with a bar widget: a shield that turns
+yellow or red with the number of new alerts, and a HUD card with live stats, a threat
+meter, the riskiest sockets and recent events.
+
+```bash
+make service && make plugin
+```
+
+Details: [omarchy-plugin/README.md](omarchy-plugin/README.md).
+
 ## Requirements
 
 - Linux + Python 3.10+ + `ss` (package **iproute2** — present on every distribution)
@@ -226,9 +238,11 @@ ssguard/         modules: snapshot (parsing ss), classify (rules), watcher (loop
 bin/ssguard      launcher (repository + system install)
 config/          example configuration
 packaging/       systemd unit
-tests/           unit tests (python3 -m unittest discover -s tests)
+tests/           unit tests (Python: python3 -m unittest discover -s tests,
+                 plugin logic: node --test tests/plugin)
+omarchy-plugin/  Omarchy bar widget (QML) reading the daemon's state.json
 install.sh       installer: system / --user / --service / --uninstall
-Makefile         make install | user-install | service | test | clean
+Makefile         make install | user-install | service | plugin | test | clean
 ```
 
 ## License
