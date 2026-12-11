@@ -264,6 +264,7 @@ class Intel:
     """Caches and background lookups shared by all rows and events."""
 
     GEO_CHECK_EVERY = 300          # s – pick up a freshly downloaded database
+    GEO_WAIT_EVERY = 30            # s – while no database is loaded yet
     RDNS_TTL = 3600
 
     def __init__(self, cfg, background: bool = True):
@@ -330,7 +331,10 @@ class Intel:
     # ---- geolocation databases ----
     def _refresh_geo(self) -> None:
         now = time.time()
-        if self.geo_dir is None or now - self._geo_checked < self.GEO_CHECK_EVERY:
+        # until a database is there (e.g. the first download is still running)
+        # look for it often; after that, a monthly refresh needs no hurry
+        every = self.GEO_CHECK_EVERY if self._readers else self.GEO_WAIT_EVERY
+        if self.geo_dir is None or now - self._geo_checked < every:
             return
         self._geo_checked = now
         changed = False

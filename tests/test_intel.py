@@ -209,6 +209,18 @@ class EnrichTest(unittest.TestCase):
         self.assertNotIn("cmdline", again[0]["proc_info"])
         intel.close()
 
+    def test_database_arriving_later_is_picked_up_soon(self):
+        import shutil, time
+        empty = tempfile.mkdtemp()
+        cfg = Config()
+        cfg.geo_dir, cfg.reverse_dns, cfg.packages = empty, False, False
+        intel = I.Intel(cfg, background=False)
+        self.assertNotIn("cc", intel.peer("8.8.8.8", 443, "tcp"))
+        shutil.copy(os.path.join(self.dir, I.CITY_DB), empty)
+        intel._geo_checked = time.time() - I.Intel.GEO_WAIT_EVERY - 1   # 30 s later, not 5 min
+        self.assertEqual(intel.peer("8.8.8.8", 443, "tcp")["cc"], "PL")
+        intel.close()
+
     def test_first_seen(self):
         intel = I.Intel(self.cfg, background=False)
         intel.note_new_connection("8.8.8.8")
