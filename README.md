@@ -46,6 +46,12 @@ RECENT EVENTS
   through (a trusted process running from `/tmp` still alerts)
 - 🎓 **Learning mode** (`--learn`): SSGuard records your machine's normal traffic and
   afterwards alerts mostly about **what's new** — far fewer false positives
+- 🔎 **Context for every connection**, all looked up on your machine: country, city and
+  network owner (offline DB-IP Lite databases), reverse DNS, port service name; the
+  program's path, user, parent processes, systemd unit and the **package it came from**
+  (a program that belongs to no package is a classic red flag)
+- 📊 **Score breakdown**: every point has a reason, an explanation and advice on what to
+  check
 - 🧾 **JSON state file** (`/run/ssguard/state.json`) for widgets, e.g. the Omarchy bar
 - 📄 **Modes**: `live` (screen), `stream` (event lines — perfect for journald/systemd),
   `--once` (single snapshot), `--json` (machine-readable snapshot)
@@ -56,11 +62,14 @@ RECENT EVENTS
 On [Omarchy](https://omarchy.org) this repository is also a shell plugin:
 
 - a **shield on the bar** that turns yellow or red with the number of new alerts,
-- a **HUD card** on click, with live stats, a threat meter, the riskiest sockets and
-  recent events,
+- a **HUD card** on click: a threat gauge, live stats and activity, the riskiest sockets
+  and recent events with their country and network owner; click one to open it in the
+  console,
 - a **full-screen network console** (`Super + Ctrl + G`): every socket in a filterable
-  table, views for threats / inbound / listening / outbound, a detail pane and the event
-  timeline, all driven from the keyboard.
+  table, views for threats / inbound / listening / outbound, the event timeline, and an
+  inspector that tells the whole story of a socket or an event: the program (path,
+  parents, package), the other end (location, network owner, host name) and why it
+  scored what it did, with advice on what to check.
 
 Install the plugin and the daemon:
 
@@ -198,6 +207,28 @@ restart isn't reported as "new". What remains are alerts about things never seen
 Baseline: `/var/lib/ssguard/baseline.json` (root) or `~/.local/state/ssguard/baseline.json`.
 To start over, delete the file. To ignore it once: `--no-baseline`.
 
+## Context: location, network owner, program
+
+Every socket and event carries context, collected on this machine (`[intel]` in the
+config):
+
+| | |
+|---|---|
+| Other end | scope (Internet / LAN / …), service name, reverse DNS, country / city / network owner (ASN), first seen |
+| Program | path, user, parent processes, start time, systemd unit, owning package (pacman / dpkg / rpm) |
+| Only for WARN and above | the command line, with secret-looking values (passwords, tokens, keys) masked |
+
+Locations come from the free **DB-IP Lite** databases, kept on disk so your connections
+are never sent to a lookup service. `make service` installs a monthly timer
+(`ssguard-geo-update.timer`) and starts the first download (~65 MB); by hand:
+`sudo ssguard --update-geo`. Without the databases everything else still works.
+
+> IP geolocation by [DB-IP](https://db-ip.com), licensed
+> [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/).
+
+Reverse DNS goes through your normal resolver; whoever runs the DNS for an address can
+see that it was looked up. Turn it off with `reverse_dns = off`.
+
 ## State file for widgets
 
 While running, SSGuard writes `state.json` (atomically) every cycle: stats, the worst
@@ -262,11 +293,12 @@ and works with every iproute2 version.
 
 ```
 ssguard/         modules: snapshot (parsing ss), classify (rules), watcher (loop,
-                 state.json), baseline (learning mode), events, alerts (notify/log/hook),
-                 ui (live/stream), cli, config
+                 state.json), intel (context), mmdb (offline IP database reader),
+                 geoupdate (DB-IP download), baseline (learning mode), events,
+                 alerts (notify/log/hook), ui (live/stream), cli, config
 bin/ssguard      launcher (repository + system install)
 config/          example configuration
-packaging/       systemd unit
+packaging/       systemd units (the service, the monthly geo database update)
 tests/           unit tests (Python: python3 -m unittest discover -s tests,
                  plugin logic: node --test tests/plugin)
 manifest.json    Omarchy plugin manifest (the repository is the plugin folder)
@@ -277,4 +309,5 @@ Makefile         make install | user-install | service | plugin | test | clean
 
 ## License
 
-MIT — see [LICENSE](LICENSE).
+MIT — see [LICENSE](LICENSE). The DB-IP Lite databases that `--update-geo` downloads are
+not part of this repository; they are © DB-IP.com, licensed CC BY 4.0.

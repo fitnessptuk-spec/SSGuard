@@ -22,19 +22,32 @@ console, and **Live view** opens `ssguard` in a terminal.
 
 ## The console — `Super + Ctrl + G`
 
-Every socket the daemon reports, in a full-screen table:
+Every socket the daemon reports, in a full-screen table with the country and network
+owner of the other end:
 
 | Key | |
 |---|---|
-| `↑` `↓` `PgUp` `PgDn` `Home` `End` | select a socket; the pane below explains it |
+| `↑` `↓` `PgUp` `PgDn` `Home` `End` | select a socket; the inspector below explains it |
 | `Tab` / `Shift+Tab` | switch view: All · Threats · Inbound · Listening · Outbound |
-| type | filter by process, address, port or reason (`Backspace`, `Ctrl+U` to clear) |
-| `Esc` | clear the filter, then close |
+| type | filter by process, address, port, reason, country, city, network owner, program path or package (`Backspace`, `Ctrl+U` to clear) |
+| click an event | inspect it in the timeline, even after its connection closed |
+| `Esc` | back to the table, clear the filter, then close |
 
-The detail pane shows the score, the endpoints, every reason, whether the socket is
-whitelisted (`✓`) or a known pattern from the baseline (`≈`), and that pattern.
-The sidebar shows the stats, the threat meter and the last 20 events. The selection
-stays on the same socket when the table refreshes.
+The **inspector** tells the whole story of a socket or event:
+
+- **score**: a gauge with the level, and whether the socket is whitelisted (`✓`) or a
+  known pattern from the baseline (`≈`);
+- **process**: path, user, start time, parent chain (`sh › curl › cron`), systemd unit,
+  the package it came from (or *not from any package*), and for warnings and alerts the
+  command line with secrets masked;
+- **other end**: address and country, location, network owner (ASN), host name, service,
+  when it was first seen; **Copy IP** and **Look up online** (opens ipinfo.io in your
+  browser – only when you click it);
+- **why this score**: every point with its reason and a plain explanation, then what to
+  check.
+
+The sidebar has the threat gauge with the stats, the activity of the last minutes and
+the event timeline. In the HUD, clicking a threat or an event opens the console on it.
 
 ## Install
 
@@ -66,6 +79,10 @@ plugin folder so the daemon is updated too.
 
 ## Where the data comes from
 
+Locations and network owners come from the daemon's offline DB-IP Lite databases
+(`sudo ssguard --update-geo`, refreshed monthly by the service): IP geolocation by
+[DB-IP](https://db-ip.com), CC BY 4.0. The plugin itself makes no network requests.
+
 The plugin watches `/run/ssguard/state.json` (the root service) and
 `$XDG_RUNTIME_DIR/ssguard/state.json` (an `ssguard` you run yourself), and shows
 whichever is newer. A file that stops updating counts as offline after
@@ -86,7 +103,9 @@ the lists. All text is rendered with `Text.PlainText` (`Label.qml`), so a proces
 | `Console.qml` | the console's full-screen overlay window and keyboard |
 | `ConsoleView.qml` | the console's content, views, filter and selection |
 | `GuardState.qml` | reads and validates the daemon's state (shared) |
-| `Model.js` | pure logic: parsing, validation, status, views, filtering |
+| `Inspector.qml` | the console's inspector for a socket or event |
+| `Model.js` | pure logic: parsing, validation, status, views, filtering, history |
+| `RingGauge.qml`, `Sparkline.qml`, `Card.qml`, `Chip.qml`, `ActionChip.qml`, `Field.qml` | the look: gauge, activity chart, cards, tags, actions |
 | `Label.qml`, `SectionTitle.qml`, `StatTile.qml` | shared pieces of the look |
 | `i18n/` | strings: English, Polish |
 

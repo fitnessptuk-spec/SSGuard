@@ -202,3 +202,83 @@ test("reasons split into a bounded list", () => {
   assert.deepEqual(plain(M.reasonList({ reasons: "" })), [])
   assert.equal(M.reasonList({ reasons: Array(20).fill("x").join(" · ") }).length, 8)
 })
+
+test("context fields are validated and bounded", () => {
+  const raw = JSON.stringify({
+    schema: 1, ts: 100, interval: 2, stats: {},
+    geo: { city: true, asn: "yes", built: 5, source: "DB-IP Lite (CC BY 4.0)" },
+    rows: [{
+      proto: "tcp", raddr: "8.8.8.8", rport: 443, dir: "out", score: 9, level: "CRITICAL",
+      breakdown: [["internet", 2, "public"], ["<x>", 99, "y".repeat(500)], "junk"],
+      peer_info: { scope: "internet", cc: "pl", country: "Poland", host: "evil<script>.example", asn: -5, org: "Org\u0000Name", seen: 3 },
+      proc_info: { pid: 7, exe: "/tmp/x", parents: ["a(1)", 5, "b(2)", "c", "d", "e"], package: "", cmdline: "x --token •••" }
+    }],
+    recent: [{ kind: "ALERT", ts: 99, breakdown: [["tool", 4, "nc"]], peer_info: { cc: "DE" }, proc_info: {} }]
+  })
+  const s = M.parseState(raw)
+  assert.deepEqual(plain(s.geo), { city: true, asn: false, built: 5, source: "DB-IP Lite (CC BY 4.0)" })
+  const r = s.rows[0]
+  assert.equal(r.breakdown.length, 3)
+  assert.equal(r.breakdown[1].code, "other")
+  assert.ok(r.breakdown[1].reason.length <= 200)
+  assert.equal(r.breakdown[2].code, "other")
+  assert.equal(r.peerInfo.cc, "")              // must be two capitals
+  assert.equal(r.peerInfo.host, "")            // markup is not a host name
+  assert.equal(r.peerInfo.asn, 0)
+  assert.equal(r.peerInfo.org, "Org Name")
+  assert.equal(r.procInfo.parents.length, 4)   // capped at 4 (numbers become text)
+  assert.equal(r.procInfo.package, "")         // "" = no package, kept apart from null
+  assert.equal(M.procInfo({}).package, null)
+  assert.equal(s.recent[0].peerInfo.cc, "DE")
+  assert.equal(M.topReason(s.recent[0]), "nc")
+})
+
+test("lookup address only for plain Internet IPs", () => {
+  const mk = (raddr, scope, dir = "out") => ({ raddr, dir, peerInfo: { scope } })
+  assert.equal(M.lookupAddress(mk("8.8.8.8", "internet")), "8.8.8.8")
+  assert.equal(M.lookupAddress(mk("2a00:1450::200e", "internet")), "2a00:1450::200e")
+  assert.equal(M.lookupAddress(mk("192.168.1.2", "lan")), "")
+  assert.equal(M.lookupAddress(mk("8.8.8.8", "internet", "listen")), "")
+  assert.equal(M.lookupAddress(mk("8.8.8.8;rm -rf /", "internet")), "")
+  assert.equal(M.lookupAddress(mk("evil.com", "internet")), "")
+})
+
+test("advice codes and the top reason", () => {
+  const parts = [{ code: "internet", points: 2, reason: "public" }, { code: "inbound_internet", points: 2, reason: "inbound" },
+                 { code: "tempdir", points: 4, reason: "tmp" }, { code: "other", points: 9, reason: "?" }, { code: "tempdir", points: 4, reason: "tmp2" }]
+  assert.deepEqual(plain(M.adviceCodes(parts)), ["tempdir", "internet", "inbound_internet"])
+  assert.equal(M.topReason({ breakdown: parts.slice(0, 2) }), "inbound")
+})
+
+test("history keeps one sample per state and a bounded length", () => {
+  let h = []
+  const st = (ts, conns) => ({ ts, worstScore: 1, stats: { conns, listeners: 0, inbound: 0 }, rows: [{ score: 4 }, { score: 1 }] })
+  h = M.pushHistory(h, st(1, 5))
+  h = M.pushHistory(h, st(1, 5))
+  assert.equal(h.length, 1)
+  assert.equal(h[0].threats, 1)
+  for (let i = 2; i < 300; i++) h = M.pushHistory(h, st(i, i))
+  assert.equal(h.length, M.HISTORY)
+  assert.deepEqual(plain(M.series(h, "conns").slice(-2)), [298, 299])
+})
+
+test("filter also searches the context", () => {
+  const r = M.row({ proc: "x(1)", peer_info: { org: "Netia SA", cc: "PL", city: "Bydgoszcz" }, proc_info: { exe: "/opt/app/bin" } })
+  assert.ok(M.matches(r, "netia"))
+  assert.ok(M.matches(r, "bydgoszcz"))
+  assert.ok(M.matches(r, "/opt/app"))
+  assert.ok(!M.matches(r, "google"))
+})
+
+test("ago picks the largest whole unit", () => {
+  assert.deepEqual(plain(M.ago(100, 70)), { unit: "s", n: 30 })
+  assert.deepEqual(plain(M.ago(1000, 100)), { unit: "m", n: 15 })
+  assert.deepEqual(plain(M.ago(100000, 0)), { unit: "d", n: 1 })
+})
+
+test("old daemons: no geo, reasons instead of a breakdown", () => {
+  const s = M.parseState(JSON.stringify({ schema: 1, ts: 1, stats: {}, rows: [{ score: 2, reasons: "a · b" }] }))
+  assert.equal(s.geo, null)
+  assert.deepEqual(plain(M.scoreParts(s.rows[0]).map((p) => p.reason)), ["a", "b"])
+  assert.equal(M.scoreParts(M.row({ score: 0 })).length, 0)
+})

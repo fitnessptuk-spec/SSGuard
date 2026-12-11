@@ -49,6 +49,88 @@ function port(value) {
   return Math.round(num(value, 0, 65535, 0))
 }
 
+// ───────────────────────── context (daemon 1.3+) ─────────────────────────
+
+var SCOPES = ["internet", "lan", "loopback", "link-local", "multicast", "any", "other"]
+// Score codes the plugin can explain (i18n "why.<code>" / "advice.<code>").
+var CODES = ["internet", "inbound_internet", "suspect_port", "lan", "memfd", "updated", "deleted",
+             "tempdir", "tool", "noproc", "new_listener_any", "new_listener"]
+
+function obj(v) {
+  return (v && typeof v === "object" && !Array.isArray(v)) ? v : {}
+}
+
+// Host names come from reverse DNS, which the owner of the address controls.
+function hostName(v) {
+  var s = text(v, 253)
+  return /^[A-Za-z0-9_.-]+$/.test(s) ? s : ""
+}
+
+function peerInfo(raw) {
+  var p = obj(raw)
+  var cc = typeof p.cc === "string" && /^[A-Z]{2}$/.test(p.cc) ? p.cc : ""
+  return {
+    scope: SCOPES.indexOf(p.scope) >= 0 ? p.scope : "",
+    service: text(p.service, 32),
+    host: hostName(p.host),
+    cc: cc,
+    country: text(p.country, 60),
+    city: text(p.city, 60),
+    region: text(p.region, 60),
+    asn: Math.round(num(p.asn, 0, 4294967295, 0)),
+    org: text(p.org, 100),
+    firstSeen: num(p.first_seen, 0, 1e11, 0),
+    seen: Math.round(num(p.seen, 0, 1e9, 0))
+  }
+}
+
+function procInfo(raw) {
+  var p = obj(raw)
+  var parents = Array.isArray(p.parents) ? p.parents.slice(0, 4).map(function(x) { return text(x, 48) }) : []
+  return {
+    pid: Math.round(num(p.pid, 0, 1e8, 0)),
+    name: text(p.name, 48),
+    exe: text(p.exe, 300),
+    deleted: p.deleted === true,
+    user: text(p.user, 32),
+    parents: parents.filter(function(x) { return x !== "" }),
+    started: num(p.started, 0, 1e11, 0),
+    unit: text(p.unit, 120),
+    // undefined = not looked up (yet); "" = the program belongs to no package
+    package: typeof p.package === "string" ? text(p.package, 80) : null,
+    cmdline: text(p.cmdline, 600)
+  }
+}
+
+function breakdown(raw) {
+  if (!Array.isArray(raw)) return []
+  return raw.slice(0, 12).map(function(b) {
+    if (!Array.isArray(b)) b = []
+    var code = typeof b[0] === "string" && /^[a-z_]{1,24}$/.test(b[0]) ? b[0] : "other"
+    return { code: code, points: Math.round(num(b[1], -20, 99, 0)), reason: text(b[2], 200) }
+  })
+}
+
+function geoInfo(raw) {
+  var g = obj(raw)
+  return { city: g.city === true, asn: g.asn === true, built: num(g.built, 0, 1e11, 0), source: text(g.source, 60) }
+}
+
+// "Bydgoszcz, Poland" / "Poland" / ""
+function place(p) {
+  if (!p) return ""
+  var parts = []
+  if (p.city) parts.push(p.city)
+  if (p.country) parts.push(p.country)
+  return parts.join(", ")
+}
+
+// "AS12741 Netia SA"
+function network(p) {
+  if (!p || (!p.asn && !p.org)) return ""
+  return (p.asn ? "AS" + p.asn + " " : "") + p.org
+}
+
 function row(r) {
   if (!r || typeof r !== "object") r = {}
   return {
@@ -64,7 +146,10 @@ function row(r) {
     whitelisted: r.whitelisted === true,
     known: r.known === true,
     reasons: text(r.reasons, 400),
-    sig: text(r.sig, 120)
+    sig: text(r.sig, 120),
+    breakdown: breakdown(r.breakdown),
+    peerInfo: peerInfo(r.peer_info),
+    procInfo: procInfo(r.proc_info)
   }
 }
 
@@ -83,7 +168,10 @@ function event(e) {
     rport: port(e.rport),
     direction: direction(e.direction),
     process: text(e.process, 48),
-    reasons: reasons
+    reasons: reasons,
+    breakdown: breakdown(e.breakdown),
+    peerInfo: peerInfo(e.peer_info),
+    procInfo: procInfo(e.proc_info)
   }
 }
 
@@ -116,6 +204,8 @@ function parseState(raw) {
     },
     worstScore: Math.round(num(d.worst_score, 0, 99, 0)),
     worstLevel: level(d.worst_level),
+    // null: a daemon older than 1.3, which knows nothing about locations
+    geo: d.geo && typeof d.geo === "object" ? geoInfo(d.geo) : null,
     rows: Array.isArray(d.rows) ? d.rows.slice(0, MAX_ROWS).map(row) : [],
     recent: Array.isArray(d.recent) ? d.recent.slice(-MAX_EVENTS).map(event) : []
   }
@@ -211,7 +301,10 @@ function inView(r, view) {
 function matches(r, query) {
   var q = String(query || "").trim().toLowerCase()
   if (q === "") return true
-  var hay = [r.proc, r.proto, r.dir, endpoint(r.laddr, r.lport), endpoint(r.raddr, r.rport), r.reasons, r.level]
+  var p = r.peerInfo || {}
+  var pi = r.procInfo || {}
+  var hay = [r.proc, r.proto, r.dir, endpoint(r.laddr, r.lport), endpoint(r.raddr, r.rport), r.reasons, r.level,
+             p.host, p.cc, p.country, p.city, p.org, p.asn ? "AS" + p.asn : "", p.service, pi.exe, pi.user, pi.package, pi.unit]
   return hay.join(" ").toLowerCase().indexOf(q) >= 0
 }
 
@@ -260,4 +353,92 @@ function indexOfKey(rows, key) {
 function reasonList(r) {
   if (!r || !r.reasons) return []
   return r.reasons.split(" · ").filter(function(x) { return x !== "" }).slice(0, 8)
+}
+
+// ───────────────────────── history ─────────────────────────
+
+// One sample per new state file: kept by GuardState for the sparklines.
+var HISTORY = 120
+
+function pushHistory(history, state) {
+  var h = Array.isArray(history) ? history.slice(-(HISTORY - 1)) : []
+  if (!state) return h
+  if (h.length && h[h.length - 1].ts === state.ts) return history
+  h.push({
+    ts: state.ts,
+    conns: state.stats.conns,
+    listeners: state.stats.listeners,
+    inbound: state.stats.inbound,
+    threats: state.rows.filter(function(r) { return r.score >= THREAT_SCORE }).length,
+    worst: state.worstScore
+  })
+  return h
+}
+
+function series(history, key) {
+  return (history || []).map(function(s) { return s[key] || 0 })
+}
+
+// The event's own socket in the current table (still open), if any.
+function rowForEvent(state, e) {
+  if (!state || !e) return null
+  for (var i = 0; i < state.rows.length; i++) {
+    var r = state.rows[i]
+    if (r.proto === e.proto && r.lport === e.lport && r.rport === e.rport && r.raddr === e.raddr && r.laddr === e.laddr)
+      return r
+  }
+  return null
+}
+
+// ───────────────────────── inspector ─────────────────────────
+
+// How long ago, in the largest whole unit: { unit: "s" | "m" | "h" | "d", n }
+function ago(nowSec, ts) {
+  var s = Math.max(0, Math.round(nowSec - ts))
+  if (s < 60) return { unit: "s", n: s }
+  if (s < 3600) return { unit: "m", n: Math.floor(s / 60) }
+  if (s < 86400) return { unit: "h", n: Math.floor(s / 3600) }
+  return { unit: "d", n: Math.floor(s / 86400) }
+}
+
+// The remote address of a row/event, when it is safe and useful to act on:
+// a plain IP on the Internet (never a name, never markup).
+function lookupAddress(item) {
+  if (!item) return ""
+  var dir = item.dir || item.direction
+  var p = item.peerInfo || {}
+  if (dir === "listen" || p.scope !== "internet") return ""
+  var a = String(item.raddr || "")
+  if (/^[0-9.]{7,15}$/.test(a) || (/^[0-9a-fA-F:]{2,39}$/.test(a) && a.indexOf(":") >= 0)) return a
+  return ""
+}
+
+// Score parts worth explaining, biggest first, one per code.
+function adviceCodes(parts) {
+  var seen = {}
+  return (parts || [])
+    .filter(function(b) { return CODES.indexOf(b.code) >= 0 && (b.points > 0 || b.code === "updated") })
+    .sort(function(a, b) { return b.points - a.points })
+    .filter(function(b) { if (seen[b.code]) return false; seen[b.code] = true; return true })
+    .map(function(b) { return b.code })
+}
+
+// Score parts to list; a daemon older than 1.3 sends only the reasons.
+function scoreParts(item) {
+  if (!item) return []
+  if (item.breakdown && item.breakdown.length) return item.breakdown
+  var reasons = Array.isArray(item.reasons) ? item.reasons : reasonList(item)
+  return reasons.map(function(r) { return { code: "other", points: 0, reason: r } })
+}
+
+// The reason that weighs most (for one-line summaries of an alert).
+function topReason(item) {
+  if (!item) return ""
+  // biggest first; on a tie the generic "public address" goes last
+  var parts = (item.breakdown || []).slice().sort(function(a, b) {
+    return (b.points - a.points) || ((a.code === "internet") - (b.code === "internet"))
+  })
+  if (parts.length && parts[0].reason) return parts[0].reason
+  if (Array.isArray(item.reasons)) return item.reasons.length ? item.reasons[0] : ""
+  return reasonList(item)[0] || ""
 }

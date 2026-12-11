@@ -13,6 +13,28 @@ from pathlib import Path
 from .config import unsafe_for_root
 
 
+def context_line(peer: dict) -> str:
+    """'DE · Frankfurt am Main · AS60729 Stiftung …' – where the other end is."""
+    peer = peer or {}
+    parts = [peer.get("cc", ""), peer.get("city", "")]
+    if peer.get("asn") or peer.get("org"):
+        parts.append((f"AS{peer['asn']} " if peer.get("asn") else "") + peer.get("org", ""))
+    parts.append(peer.get("host", ""))
+    return " · ".join(str(p).strip() for p in parts if p)[:160]
+
+
+def program_line(proc: dict) -> str:
+    """'/tmp/.x/kworkerd (not from any package)' – what is talking."""
+    proc = proc or {}
+    exe = proc.get("exe", "")
+    if not exe:
+        return ""
+    pkg = proc.get("package")
+    if pkg == "":
+        return f"{exe} (not from any package)"[:200]
+    return f"{exe} ({pkg})"[:200] if pkg else exe[:200]
+
+
 def desktop_sessions() -> list:
     """Sessions that receive notifications: [(uid, gid, dbus_address)].
 
@@ -124,6 +146,12 @@ class Alerter:
             return
         title = "🚨 SSGuard: possible intruder!" if ev.level == "CRITICAL" else "⚠️ SSGuard: alert"
         body = f"{ev.process}\n{ev.raddr}:{ev.rport} → {ev.laddr}:{ev.lport}"
+        where = context_line(ev.peer_info)
+        if where:
+            body += f"\n📍 {where}"
+        prog = program_line(ev.proc_info)
+        if prog:
+            body += f"\n⚙ {prog}"
         if ev.reasons:
             body += "\n" + "\n".join(ev.reasons[:3])
         # the process name comes from a potential intruder – notification daemons

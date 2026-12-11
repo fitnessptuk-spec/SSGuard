@@ -5,9 +5,9 @@ import qs.Commons
 import qs.Commons as Commons
 import "Model.js" as Model
 
-// The full-screen console's content: every socket the daemon reports, in a
-// filterable table with views, a detail pane for the selected socket, live
-// stats, the threat meter and the event timeline.
+// The full-screen console's content: a threat gauge, live activity and the
+// event timeline on the left; every socket in a filterable table on the
+// right, with an inspector for the selected socket or event below it.
 //
 // Console.qml puts this in an overlay window and forwards keys to handleKey().
 // Every string from the daemon is untrusted, so all text goes through Label
@@ -30,33 +30,40 @@ Item {
   property string view: "all"
   property string query: ""
   property string selectedKey: ""
+  // An event picked in the timeline (or sent by the bar): shown in the
+  // inspector until a row is picked again.
+  property var pinnedEvent: null
 
   readonly property var rows: Model.viewRows(guard, view, query)
   readonly property var counts: Model.viewCounts(guard)
   readonly property int selectedIndex: {
-    var i = Model.indexOfKey(rows, selectedKey)
+    let i = Model.indexOfKey(rows, selectedKey)
     return i >= 0 ? i : 0
   }
   readonly property var selected: rows.length > 0 ? rows[selectedIndex] : null
   readonly property var events: Model.recentEvents(guard, 20)
+  readonly property var inspected: pinnedEvent !== null ? pinnedEvent : selected
 
   Commons.Translations { id: strings; directory: Qt.resolvedUrl("i18n") }
 
   function reset() {
     query = ""
     selectedKey = ""
+    pinnedEvent = null
     table.positionViewAtBeginning()
   }
 
   function setView(name) {
     view = name
     selectedKey = ""
+    pinnedEvent = null
     table.positionViewAtBeginning()
   }
 
   function select(index) {
+    pinnedEvent = null
     if (rows.length === 0) return
-    var i = Model.clampIndex(index, rows.length)
+    let i = Model.clampIndex(index, rows.length)
     selectedKey = Model.rowKey(rows[i])
     table.positionViewAtIndex(i, ListView.Contain)
   }
@@ -64,14 +71,50 @@ Item {
   function setQuery(text) {
     query = text
     selectedKey = ""
+    pinnedEvent = null
     table.positionViewAtBeginning()
+  }
+
+  function pinEvent(ev) {
+    pinnedEvent = ev
+    let r = Model.rowForEvent(guard, ev)
+    if (r) {
+      view = "all"
+      query = ""
+      selectedKey = Model.rowKey(r)
+      Qt.callLater(function() { table.positionViewAtIndex(cv.selectedIndex, ListView.Contain) })
+    }
+  }
+
+  // Open on a given event (the bar's HUD sends its timestamp and kind).
+  function focusOn(request) {
+    if (!request || typeof request !== "object" || !guard) return
+    if (typeof request.key === "string" && request.key !== "") {
+      let all = Model.viewRows(guard, "all", "")
+      if (Model.indexOfKey(all, request.key) >= 0) {
+        view = "all"
+        selectedKey = request.key
+        Qt.callLater(function() { table.positionViewAtIndex(cv.selectedIndex, ListView.Contain) })
+      }
+      return
+    }
+    let ts = Number(request.ts)
+    if (!isFinite(ts)) return
+    for (let i = guard.recent.length - 1; i >= 0; i--) {
+      let e = guard.recent[i]
+      if (Math.abs(e.ts - ts) < 0.001 && (!request.kind || e.kind === request.kind)) {
+        pinEvent(e)
+        return
+      }
+    }
   }
 
   // Returns true when the key was used.
   function handleKey(event) {
-    var page = Math.max(1, Math.floor(table.height / cv.rowHeight) - 1)
+    let page = Math.max(1, Math.floor(table.height / cv.rowHeight) - 1)
     if (event.key === Qt.Key_Escape) {
-      if (query !== "") setQuery("")
+      if (pinnedEvent !== null) pinnedEvent = null
+      else if (query !== "") setQuery("")
       else dismissRequested()
     } else if (event.key === Qt.Key_Backtab || (event.key === Qt.Key_Tab && (event.modifiers & Qt.ShiftModifier))) {
       setView(Model.nextView(view, -1))
@@ -104,13 +147,14 @@ Item {
   // ───────────────────────── look ─────────────────────────
   readonly property color fg: Commons.Color.popups.text
   readonly property color dim: Util.alpha(fg, 0.55)
-  readonly property color faint: Util.alpha(fg, 0.12)
+  readonly property color faint: Util.alpha(fg, 0.1)
   readonly property color tone: statusColor(status)
   readonly property int gap: Style.space(16)
-  readonly property int rowHeight: Style.space(28)
-  readonly property int sidebarWidth: Style.space(320)
+  readonly property int rowHeight: Style.space(30)
+  readonly property int sidebarWidth: Style.space(340)
 
-  function levelColor(level) {
+  function levelColor(level, score) {
+    if (score !== undefined && score < 3) return Commons.Color.accent
     if (level === "CRITICAL") return Commons.Color.urgent
     if (level === "WARN") return Commons.Color.warning
     return Commons.Color.accent
@@ -128,25 +172,32 @@ Item {
     out: "\u{F0737}",        // md-arrow_up_bold
     listen: "\u{F07C5}"      // md-ear_hearing
   })
+  readonly property var viewGlyphs: ({
+    all: "\u{F0279}",        // md-format_list_bulleted
+    threats: "\u{F0026}",    // md-alert
+    in: "\u{F072E}",
+    listen: "\u{F07C5}",
+    out: "\u{F0737}"
+  })
 
   // table columns (the reasons column takes what is left)
   readonly property var columns: [
-    { key: "score", width: Style.space(52) },
-    { key: "proto", width: Style.space(52) },
-    { key: "local", width: Style.space(200) },
-    { key: "remote", width: Style.space(220) },
-    { key: "dir", width: Style.space(110) },
-    { key: "process", width: Style.space(190) },
+    { key: "score", width: Style.space(62) },
+    { key: "proto", width: Style.space(50) },
+    { key: "local", width: Style.space(190) },
+    { key: "remote", width: Style.space(236) },
+    { key: "where", width: Style.space(220) },
+    { key: "dir", width: Style.space(108) },
+    { key: "process", width: Style.space(170) },
     { key: "reasons", width: -1 }
   ]
   function columnX(i) {
-    var x = Style.space(12)
+    let x = Style.space(14)
     for (let k = 0; k < i; k++) x += columns[k].width
     return x
   }
 
-  // ───────────────────────── layout ─────────────────────────
-  // header: radar · SSGUARD NETWORK CONSOLE · status · meta
+  // ───────────────────────── header ─────────────────────────
   Item {
     id: header
     anchors.left: parent.left
@@ -163,6 +214,7 @@ Item {
         text: "\u{F0437}"     // md-radar
         color: cv.tone
         font.pixelSize: Style.font.displayLarge
+        elide: Text.ElideNone
       }
       Column {
         anchors.verticalCenter: parent.verticalCenter
@@ -173,6 +225,7 @@ Item {
             font.pixelSize: Style.font.display
             font.bold: true
             font.letterSpacing: 5
+            elide: Text.ElideNone
           }
           Label {
             anchors.verticalCenter: parent.verticalCenter
@@ -180,15 +233,20 @@ Item {
             color: cv.dim
             font.pixelSize: Style.font.title
             font.letterSpacing: 3
+            elide: Text.ElideNone
           }
         }
         Label {
           visible: !cv.offline
           text: cv.offline ? "" : ("v" + cv.guard.version + " · "
                 + strings.t(cv.guard.isRoot ? "hud.mode.root" : "hud.mode.user")
-                + (cv.guard.learning ? " · " + strings.t("hud.learning") : ""))
+                + (cv.guard.learning ? " · " + strings.t("hud.learning") : "")
+                + (cv.guard.baselineSize > 0
+                   ? " · " + strings.tn("footer.baseline", cv.guard.baselineSize).arg(Commons.I18n.formatNumber(cv.guard.baselineSize))
+                   : ""))
           color: cv.dim
           font.pixelSize: Style.font.bodySmall
+          elide: Text.ElideNone
         }
       }
     }
@@ -205,11 +263,12 @@ Item {
         text: strings.tn("footer.updated", ago).arg(Commons.I18n.formatNumber(ago))
         color: cv.dim
         font.pixelSize: Style.font.bodySmall
+        elide: Text.ElideNone
       }
       Rectangle {
         anchors.verticalCenter: parent.verticalCenter
-        width: chipText.implicitWidth + Style.space(20)
-        height: chipText.implicitHeight + Style.space(8)
+        width: chipText.implicitWidth + Style.space(22)
+        height: chipText.implicitHeight + Style.space(10)
         radius: height / 2
         color: Util.alpha(cv.tone, 0.14)
         border.width: 1
@@ -222,18 +281,14 @@ Item {
           font.pixelSize: Style.font.bodySmall
           font.bold: true
           font.letterSpacing: 1.6
+          elide: Text.ElideNone
         }
       }
-      Rectangle {
+      ActionChip {
         anchors.verticalCenter: parent.verticalCenter
-        width: escText.implicitWidth + Style.space(12)
-        height: escText.implicitHeight + Style.space(6)
-        radius: Style.space(3)
-        color: "transparent"
-        border.width: 1
-        border.color: cv.faint
-        Label { id: escText; anchors.centerIn: parent; text: "ESC"; color: cv.dim; font.pixelSize: Style.font.caption }
-        MouseArea { anchors.fill: parent; cursorShape: Qt.PointingHandCursor; onClicked: cv.dismissRequested() }
+        text: "ESC"
+        tint: cv.dim
+        onActivated: cv.dismissRequested()
       }
     }
   }
@@ -257,132 +312,203 @@ Item {
     anchors.bottom: hints.top
     anchors.bottomMargin: cv.gap
     width: cv.sidebarWidth
-    spacing: Style.space(14)
+    spacing: Style.space(10)
 
-    Grid {
-      id: stats
-      columns: 2
-      spacing: Style.space(6)
+    // threat gauge + stats
+    Card {
+      id: threatCard
       width: parent.width
-      readonly property real tileWidth: (width - spacing) / 2
-      StatTile { width: stats.tileWidth; caption: strings.t("stat.sockets"); value: cv.offline ? 0 : cv.guard.stats.conns }
-      StatTile { width: stats.tileWidth; caption: strings.t("stat.listeners"); value: cv.offline ? 0 : cv.guard.stats.listeners }
-      StatTile { width: stats.tileWidth; caption: strings.t("stat.inbound"); value: cv.offline ? 0 : cv.guard.stats.inbound }
-      StatTile {
-        width: stats.tileWidth
-        caption: strings.t("stat.alerts")
-        value: cv.offline ? 0 : cv.guard.stats.alerts
-        accentColor: value > 0 ? Commons.Color.urgent : Commons.Color.accent
-      }
-    }
+      title: strings.t("hud.threatLevel")
+      icon: "\u{F0565}"        // md-shield_check
+      trailing: cv.offline ? "" : Model.meterFill(cv.guard.worstScore) + "/10"
+      trailingColor: cv.offline ? cv.dim : cv.levelColor(cv.guard.worstLevel, cv.guard.worstScore)
+      highlighted: !cv.offline && cv.guard.worstScore >= 3
+      highlight: cv.tone
 
-    Column {
-      width: parent.width
-      spacing: Style.space(6)
-      Item {
-        width: parent.width
-        height: meterTitle.implicitHeight
-        SectionTitle { id: meterTitle; width: parent.width - meterScore.implicitWidth - Style.space(8); title: strings.t("hud.threatLevel") }
-        Label {
-          id: meterScore
-          anchors.right: parent.right
-          text: (cv.offline ? 0 : Model.meterFill(cv.guard.worstScore)) + "/10"
-          color: cv.offline ? cv.dim : cv.levelColor(cv.guard.worstLevel)
-          font.pixelSize: Style.font.caption
-          font.bold: true
-        }
-      }
       Row {
-        id: meter
-        width: parent.width
-        spacing: Style.space(3)
-        readonly property int fill: cv.offline ? 0 : Model.meterFill(cv.guard.worstScore)
-        Repeater {
-          model: 10
-          Rectangle {
-            required property int index
-            width: (meter.width - meter.spacing * 9) / 10
-            height: Style.space(8)
-            radius: 1
-            color: index < meter.fill
-              ? (index >= 5 ? Commons.Color.urgent : index >= 2 ? Commons.Color.warning : Commons.Color.accent)
-              : cv.faint
+        width: threatCard.bodyWidth
+        spacing: Style.space(14)
+        RingGauge {
+          id: gauge
+          width: Style.space(108)
+          height: width
+          value: cv.offline ? 0 : cv.guard.worstScore
+          color: cv.offline ? cv.dim : cv.levelColor(cv.guard.worstLevel, cv.guard.worstScore)
+          centerText: cv.offline ? "–" : String(cv.guard.worstScore)
+          caption: strings.t("status." + cv.status).toUpperCase()
+        }
+        Grid {
+          anchors.verticalCenter: gauge.verticalCenter
+          columns: 2
+          rowSpacing: Style.space(10)
+          columnSpacing: Style.space(16)
+          Repeater {
+            model: [
+              { key: "sockets", value: cv.offline ? 0 : cv.guard.stats.conns, alert: false },
+              { key: "listeners", value: cv.offline ? 0 : cv.guard.stats.listeners, alert: false },
+              { key: "inbound", value: cv.offline ? 0 : cv.guard.stats.inbound, alert: false },
+              { key: "alerts", value: cv.offline ? 0 : cv.guard.stats.alerts, alert: true }
+            ]
+            Column {
+              id: stat
+              required property var modelData
+              Label {
+                text: Commons.I18n.formatNumber(stat.modelData.value)
+                color: stat.modelData.alert && stat.modelData.value > 0 ? Commons.Color.urgent : cv.fg
+                font.pixelSize: Style.font.heading
+                font.bold: true
+                elide: Text.ElideNone
+              }
+              Label {
+                text: strings.t("stat." + stat.modelData.key).toUpperCase()
+                color: cv.dim
+                font.pixelSize: Style.font.caption
+                font.letterSpacing: 1.1
+                elide: Text.ElideNone
+              }
+            }
           }
         }
       }
     }
 
-    SectionTitle { id: eventsTitle; title: strings.t("hud.events") }
-
-    ListView {
-      id: eventList
+    // activity sparkline
+    Card {
+      id: activityCard
       width: parent.width
-      height: sidebar.height - y
-      clip: true
-      spacing: Style.space(8)
-      boundsBehavior: Flickable.StopAtBounds
-      model: cv.events
+      title: strings.t("hud.activity")
+      icon: "\u{F0127}"        // md-chart_areaspline
+      readonly property int minutes: source.history.length > 1
+        ? Math.max(1, Math.round((source.history[source.history.length - 1].ts - source.history[0].ts) / 60)) : 0
+      trailing: minutes > 0 ? strings.t("hud.activityRange").arg(Commons.I18n.formatNumber(minutes)) : ""
 
-      Label {
-        visible: eventList.count === 0
-        text: cv.offline ? "" : strings.t("hud.noEvents")
-        color: cv.dim
+      Sparkline {
+        width: activityCard.bodyWidth
+        height: Style.space(70)
+        series: [
+          { values: Model.series(source.history, "conns"), color: Commons.Color.accent, fill: true },
+          { values: Model.series(source.history, "threats"), color: Commons.Color.urgent, fill: false }
+        ]
       }
-
-      delegate: Row {
-        id: ev
-        required property var modelData
-        width: eventList.width
-        spacing: Style.space(10)
-        Rectangle {
-          width: 2
-          height: evText.implicitHeight
-          color: ev.modelData.kind === "ALERT" ? cv.levelColor(ev.modelData.level) : cv.faint
-        }
-        Column {
-          id: evText
-          width: parent.width - Style.space(12)
+      Row {
+        spacing: Style.space(14)
+        Repeater {
+          model: [
+            { key: "sockets", color: Commons.Color.accent },
+            { key: "threats", color: Commons.Color.urgent }
+          ]
           Row {
-            spacing: Style.space(8)
+            id: legend
+            required property var modelData
+            spacing: Style.space(5)
+            Rectangle { anchors.verticalCenter: parent.verticalCenter; width: Style.space(12); height: 2; color: legend.modelData.color }
+            Label { text: strings.t("legend." + legend.modelData.key); color: cv.dim; font.pixelSize: Style.font.caption; elide: Text.ElideNone }
+          }
+        }
+      }
+    }
+
+    // event timeline
+    Card {
+      id: eventsCard
+      width: parent.width
+      height: sidebar.height - y - (credit.visible ? credit.height + sidebar.spacing : 0)
+      title: strings.t("console.events")
+      icon: "\u{F11FC}"        // md-timeline_clock_outline
+      trailing: cv.events.length > 0 ? Commons.I18n.formatNumber(cv.events.length) : ""
+
+      ListView {
+        id: eventList
+        width: eventsCard.bodyWidth
+        height: eventsCard.height - eventsCard.padding * 2 - Style.space(26)
+        clip: true
+        spacing: Style.space(4)
+        boundsBehavior: Flickable.StopAtBounds
+        model: cv.events
+
+        Label {
+          visible: eventList.count === 0
+          text: cv.offline ? "" : strings.t("hud.noEvents")
+          color: cv.dim
+        }
+
+        delegate: Rectangle {
+          id: ev
+          required property var modelData
+          readonly property bool isPinned: cv.pinnedEvent !== null && cv.pinnedEvent.ts === modelData.ts
+                                           && cv.pinnedEvent.kind === modelData.kind
+          readonly property color kindTone: modelData.kind === "ALERT" ? cv.levelColor(modelData.level) : cv.dim
+          width: eventList.width
+          height: evText.implicitHeight + Style.space(10)
+          radius: Style.space(4)
+          color: isPinned ? Util.alpha(kindTone, 0.14) : evMouse.containsMouse ? Util.alpha(cv.fg, 0.05) : "transparent"
+          border.width: isPinned ? 1 : 0
+          border.color: Util.alpha(kindTone, 0.6)
+
+          Rectangle {
+            x: Style.space(4)
+            width: 2
+            height: parent.height - Style.space(10)
+            anchors.verticalCenter: parent.verticalCenter
+            color: ev.modelData.kind === "ALERT" ? ev.kindTone : cv.faint
+          }
+          Column {
+            id: evText
+            x: Style.space(14)
+            anchors.verticalCenter: parent.verticalCenter
+            width: parent.width - x - Style.space(6)
+            Row {
+              spacing: Style.space(8)
+              Label {
+                text: new Date(ev.modelData.ts * 1000).toLocaleTimeString(Qt.locale(Commons.I18n.formatLocale), "HH:mm:ss")
+                color: cv.dim
+                font.pixelSize: Style.font.caption
+                elide: Text.ElideNone
+              }
+              Label {
+                text: strings.t("kind." + ev.modelData.kind).toUpperCase()
+                color: ev.kindTone
+                font.pixelSize: Style.font.caption
+                font.bold: ev.modelData.kind === "ALERT"
+                font.letterSpacing: 0.8
+                elide: Text.ElideNone
+              }
+              Chip { anchors.verticalCenter: parent.verticalCenter; text: ev.modelData.peerInfo.cc; fontSize: Style.font.caption * 0.85 }
+            }
             Label {
-              text: new Date(ev.modelData.ts * 1000).toLocaleTimeString(Qt.locale(Commons.I18n.formatLocale), "HH:mm:ss")
+              width: parent.width
+              text: ev.modelData.process + "  " + cv.dirGlyphs[ev.modelData.direction] + " " + Model.peer(ev.modelData)
+            }
+            Label {
+              width: parent.width
+              readonly property string where: Model.network(ev.modelData.peerInfo) || Model.place(ev.modelData.peerInfo)
+              visible: text !== ""
+              text: ev.modelData.kind === "ALERT" ? Model.topReason(ev.modelData) : where
               color: cv.dim
               font.pixelSize: Style.font.caption
             }
-            Label {
-              text: strings.t("kind." + ev.modelData.kind).toUpperCase()
-              color: ev.modelData.kind === "ALERT" ? cv.levelColor(ev.modelData.level) : cv.dim
-              font.pixelSize: Style.font.caption
-              font.bold: ev.modelData.kind === "ALERT"
-              font.letterSpacing: 0.8
-            }
           }
-          Label {
-            width: parent.width
-            text: ev.modelData.process + "  " + cv.dirGlyphs[ev.modelData.direction] + " " + Model.peer(ev.modelData)
-          }
-          Label {
-            width: parent.width
-            visible: text !== ""
-            text: ev.modelData.reasons.length > 0 ? ev.modelData.reasons[0] : ""
-            color: cv.dim
-            font.pixelSize: Style.font.caption
+          MouseArea {
+            id: evMouse
+            anchors.fill: parent
+            hoverEnabled: true
+            cursorShape: Qt.PointingHandCursor
+            onClicked: cv.pinEvent(ev.modelData)
           }
         }
       }
     }
-  }
 
-  Rectangle {
-    id: divider
-    anchors.top: headerRule.bottom
-    anchors.topMargin: cv.gap
-    anchors.bottom: hints.top
-    anchors.bottomMargin: cv.gap
-    anchors.left: sidebar.right
-    anchors.leftMargin: cv.gap
-    width: 1
-    color: cv.faint
+    Label {
+      id: credit
+      width: parent.width
+      visible: !cv.offline && cv.guard.geo !== null
+      text: cv.offline || cv.guard.geo === null ? ""
+            : (cv.guard.geo.city || cv.guard.geo.asn ? strings.t("geo.credit") : strings.t("geo.missing"))
+      color: Util.alpha(cv.fg, 0.38)
+      font.pixelSize: Style.font.caption
+      horizontalAlignment: Text.AlignHCenter
+    }
   }
 
   // ───────────────────────── main ─────────────────────────
@@ -390,38 +516,66 @@ Item {
     id: main
     anchors.top: headerRule.bottom
     anchors.topMargin: cv.gap
-    anchors.left: divider.right
+    anchors.left: sidebar.right
     anchors.leftMargin: cv.gap
     anchors.right: parent.right
     anchors.bottom: hints.top
     anchors.bottomMargin: cv.gap
 
-    // views
-    Row {
+    // views: a segmented control with icons and counts
+    Rectangle {
       id: tabs
-      spacing: Style.space(6)
-      Repeater {
-        model: Model.VIEWS
-        Rectangle {
-          id: tab
-          required property string modelData
-          readonly property bool current: cv.view === modelData
-          width: tabText.implicitWidth + Style.space(22)
-          height: tabText.implicitHeight + Style.space(10)
-          radius: Style.space(3)
-          color: current ? Util.alpha(cv.tone, 0.16) : "transparent"
-          border.width: 1
-          border.color: current ? Util.alpha(cv.tone, 0.8) : cv.faint
-          Label {
-            id: tabText
-            anchors.centerIn: parent
-            text: strings.t("view." + tab.modelData).toUpperCase() + "  " + Commons.I18n.formatNumber(cv.counts[tab.modelData])
-            color: tab.current ? cv.tone : cv.dim
-            font.pixelSize: Style.font.caption
-            font.bold: tab.current
-            font.letterSpacing: 1.2
+      width: tabRow.implicitWidth + Style.space(8)
+      height: tabRow.implicitHeight + Style.space(8)
+      radius: Style.space(6)
+      color: Util.alpha(cv.fg, 0.035)
+      border.width: 1
+      border.color: cv.faint
+      Row {
+        id: tabRow
+        anchors.centerIn: parent
+        spacing: Style.space(2)
+        Repeater {
+          model: Model.VIEWS
+          Rectangle {
+            id: tab
+            required property string modelData
+            readonly property bool current: cv.view === modelData
+            readonly property color tabTone: modelData === "threats" && cv.counts.threats > 0 ? cv.levelColor(cv.guard.worstLevel) : cv.tone
+            width: tabContent.implicitWidth + Style.space(20)
+            height: tabContent.implicitHeight + Style.space(10)
+            radius: Style.space(4)
+            color: current ? Util.alpha(tabTone, 0.18) : tabMouse.containsMouse ? Util.alpha(cv.fg, 0.05) : "transparent"
+            border.width: current ? 1 : 0
+            border.color: Util.alpha(tabTone, 0.8)
+            Row {
+              id: tabContent
+              anchors.centerIn: parent
+              spacing: Style.space(6)
+              Label {
+                text: cv.viewGlyphs[tab.modelData]
+                color: tab.current ? tab.tabTone : cv.dim
+                font.pixelSize: Style.font.caption
+                elide: Text.ElideNone
+              }
+              Label {
+                text: strings.t("view." + tab.modelData).toUpperCase()
+                color: tab.current ? tab.tabTone : cv.dim
+                font.pixelSize: Style.font.caption
+                font.bold: tab.current
+                font.letterSpacing: 1.2
+                elide: Text.ElideNone
+              }
+              Label {
+                text: Commons.I18n.formatNumber(cv.counts[tab.modelData])
+                color: tab.modelData === "threats" && cv.counts.threats > 0 ? tab.tabTone : (tab.current ? cv.fg : cv.dim)
+                font.pixelSize: Style.font.caption
+                font.bold: true
+                elide: Text.ElideNone
+              }
+            }
+            MouseArea { id: tabMouse; anchors.fill: parent; hoverEnabled: true; cursorShape: Qt.PointingHandCursor; onClicked: cv.setView(tab.modelData) }
           }
-          MouseArea { anchors.fill: parent; cursorShape: Qt.PointingHandCursor; onClicked: cv.setView(tab.modelData) }
         }
       }
     }
@@ -431,236 +585,241 @@ Item {
       id: filterBox
       anchors.right: parent.right
       anchors.verticalCenter: tabs.verticalCenter
-      width: Math.min(Style.space(320), parent.width - tabs.width - Style.space(16))
+      width: Math.min(Style.space(340), parent.width - tabs.width - Style.space(16))
       height: tabs.height
-      radius: Style.space(3)
-      color: Util.alpha(cv.fg, 0.04)
+      radius: Style.space(6)
+      color: Util.alpha(cv.fg, 0.035)
       border.width: 1
       border.color: cv.query !== "" ? Util.alpha(cv.tone, 0.8) : cv.faint
       Label {
         anchors.left: parent.left
-        anchors.leftMargin: Style.space(10)
+        anchors.leftMargin: Style.space(12)
         anchors.right: parent.right
-        anchors.rightMargin: Style.space(10)
+        anchors.rightMargin: Style.space(12)
         anchors.verticalCenter: parent.verticalCenter
         text: "\u{F0349}  " + (cv.query !== "" ? cv.query + "▏" : strings.t("console.filter"))   // md-magnify
         color: cv.query !== "" ? cv.fg : cv.dim
       }
     }
 
-    // column headings
-    Item {
-      id: headings
+    // table card
+    Rectangle {
+      id: tableCard
       anchors.top: tabs.bottom
-      anchors.topMargin: Style.space(14)
+      anchors.topMargin: Style.space(12)
       anchors.left: parent.left
       anchors.right: parent.right
-      height: Style.space(22)
-      Repeater {
-        model: cv.columns.length
-        Label {
-          required property int index
-          x: cv.columnX(index)
-          width: cv.columns[index].width > 0 ? cv.columns[index].width - Style.space(8) : headings.width - x
-          anchors.verticalCenter: parent.verticalCenter
-          text: strings.t("col." + cv.columns[index].key).toUpperCase()
-          color: cv.dim
-          font.pixelSize: Style.font.caption
-          font.bold: true
-          font.letterSpacing: 1.4
-        }
-      }
-      Rectangle { anchors.bottom: parent.bottom; width: parent.width; height: 1; color: cv.faint }
-    }
-
-    // the table
-    ListView {
-      id: table
-      anchors.top: headings.bottom
-      anchors.topMargin: Style.space(4)
-      anchors.left: parent.left
-      anchors.right: parent.right
-      anchors.bottom: details.top
+      anchors.bottom: inspectorCard.top
       anchors.bottomMargin: Style.space(12)
-      clip: true
-      boundsBehavior: Flickable.StopAtBounds
-      model: cv.rows
+      radius: Style.space(6)
+      color: Util.alpha(cv.fg, 0.02)
+      border.width: 1
+      border.color: cv.faint
 
-      delegate: Item {
-        id: line
-        required property var modelData
-        required property int index
-        readonly property bool isSelected: index === cv.selectedIndex
-        readonly property color levelTone: cv.levelColor(modelData.level)
-        width: table.width
-        height: cv.rowHeight
-
-        Rectangle {
-          anchors.fill: parent
-          radius: Style.space(2)
-          color: line.isSelected ? Util.alpha(cv.tone, 0.13)
-                 : (line.index % 2 === 1 ? Util.alpha(cv.fg, 0.025) : "transparent")
-        }
-        Rectangle {
-          width: 3
-          height: parent.height - Style.space(8)
-          anchors.verticalCenter: parent.verticalCenter
-          radius: 1
-          visible: line.modelData.score > 0
-          color: line.levelTone
-          opacity: line.modelData.score >= 3 ? 1 : 0.4
-        }
-
-        readonly property var cells: [
-          String(line.modelData.score),
-          line.modelData.proto,
-          Model.endpoint(line.modelData.laddr, line.modelData.lport),
-          line.modelData.dir === "listen" ? "—" : Model.endpoint(line.modelData.raddr, line.modelData.rport),
-          cv.dirGlyphs[line.modelData.dir] + " " + strings.t("dir." + line.modelData.dir),
-          line.modelData.proc,
-          (line.modelData.whitelisted ? "✓ " : line.modelData.known ? "≈ " : "") + line.modelData.reasons
-        ]
+      // column headings
+      Item {
+        id: headings
+        anchors.top: parent.top
+        anchors.left: parent.left
+        anchors.right: parent.right
+        height: Style.space(32)
         Repeater {
           model: cv.columns.length
           Label {
             required property int index
             x: cv.columnX(index)
-            width: cv.columns[index].width > 0 ? cv.columns[index].width - Style.space(8) : line.width - x - Style.space(8)
+            width: cv.columns[index].width > 0 ? cv.columns[index].width - Style.space(8) : headings.width - x
             anchors.verticalCenter: parent.verticalCenter
-            text: line.cells[index]
-            color: index === 0 ? (line.modelData.score >= 3 ? line.levelTone : cv.dim)
-                   : index === 6 ? cv.dim : cv.fg
-            font.bold: index === 0 || (index === 5 && line.modelData.score >= 3)
-            font.pixelSize: index === 6 ? Style.font.caption : Style.font.bodySmall
+            text: strings.t("col." + cv.columns[index].key).toUpperCase()
+            color: cv.dim
+            font.pixelSize: Style.font.caption
+            font.bold: true
+            font.letterSpacing: 1.4
+          }
+        }
+        Rectangle { anchors.bottom: parent.bottom; width: parent.width; height: 1; color: cv.faint }
+      }
+
+      ListView {
+        id: table
+        anchors.top: headings.bottom
+        anchors.topMargin: Style.space(2)
+        anchors.left: parent.left
+        anchors.right: parent.right
+        anchors.bottom: parent.bottom
+        anchors.margins: Style.space(2)
+        clip: true
+        boundsBehavior: Flickable.StopAtBounds
+        model: cv.rows
+
+        delegate: Item {
+          id: line
+          required property var modelData
+          required property int index
+          readonly property bool isSelected: cv.pinnedEvent === null && index === cv.selectedIndex
+          readonly property color levelTone: cv.levelColor(modelData.level, modelData.score)
+          readonly property var pinfo: modelData.peerInfo
+          width: table.width
+          height: cv.rowHeight
+
+          Rectangle {
+            anchors.fill: parent
+            anchors.leftMargin: Style.space(2)
+            anchors.rightMargin: Style.space(2)
+            radius: Style.space(4)
+            color: line.isSelected ? Util.alpha(cv.tone, 0.14)
+                   : rowMouse.containsMouse ? Util.alpha(cv.fg, 0.05)
+                   : (line.index % 2 === 1 ? Util.alpha(cv.fg, 0.02) : "transparent")
+            border.width: line.isSelected ? 1 : 0
+            border.color: Util.alpha(cv.tone, 0.5)
+          }
+          Rectangle {
+            x: Style.space(4)
+            width: 3
+            height: parent.height - Style.space(10)
+            anchors.verticalCenter: parent.verticalCenter
+            radius: 1
+            visible: line.modelData.score > 0
+            color: line.levelTone
+            opacity: line.modelData.score >= 3 ? 1 : 0.35
+          }
+
+          // score with a hairline meter under it
+          Item {
+            x: cv.columnX(0)
+            width: cv.columns[0].width - Style.space(12)
+            height: parent.height
+            Label {
+              anchors.verticalCenter: parent.verticalCenter
+              anchors.verticalCenterOffset: -Style.space(2)
+              text: String(line.modelData.score)
+              color: line.modelData.score >= 3 ? line.levelTone : cv.dim
+              font.bold: true
+            }
+            Rectangle {
+              anchors.bottom: parent.bottom
+              anchors.bottomMargin: Style.space(6)
+              width: parent.width
+              height: 2
+              radius: 1
+              color: cv.faint
+              Rectangle {
+                width: parent.width * Model.meterFill(line.modelData.score) / 10
+                height: parent.height
+                radius: 1
+                color: line.levelTone
+              }
+            }
+          }
+
+          Label {
+            x: cv.columnX(1); width: cv.columns[1].width - Style.space(8)
+            anchors.verticalCenter: parent.verticalCenter
+            text: line.modelData.proto
+            color: cv.dim
+          }
+          Label {
+            x: cv.columnX(2); width: cv.columns[2].width - Style.space(8)
+            anchors.verticalCenter: parent.verticalCenter
+            text: Model.endpoint(line.modelData.laddr, line.modelData.lport)
+          }
+          Row {
+            x: cv.columnX(3); width: cv.columns[3].width - Style.space(8)
+            anchors.verticalCenter: parent.verticalCenter
+            spacing: Style.space(6)
+            Label {
+              id: remoteText
+              width: Math.min(implicitWidth, parent.width - (rowCc.visible ? rowCc.width + Style.space(6) : 0))
+              text: line.modelData.dir === "listen" ? "—" : Model.endpoint(line.modelData.raddr, line.modelData.rport)
+            }
+            Chip { id: rowCc; anchors.verticalCenter: remoteText.verticalCenter; text: line.pinfo.cc; fontSize: Style.font.caption * 0.85 }
+          }
+          Label {
+            x: cv.columnX(4); width: cv.columns[4].width - Style.space(8)
+            anchors.verticalCenter: parent.verticalCenter
+            text: line.pinfo.org !== "" ? line.pinfo.org
+                  : line.pinfo.host !== "" ? line.pinfo.host
+                  : line.pinfo.scope !== "" && line.pinfo.scope !== "internet" ? strings.t("scope." + line.pinfo.scope) : ""
+            color: cv.dim
+          }
+          Label {
+            x: cv.columnX(5); width: cv.columns[5].width - Style.space(8)
+            anchors.verticalCenter: parent.verticalCenter
+            text: cv.dirGlyphs[line.modelData.dir] + " " + strings.t("dir." + line.modelData.dir)
+          }
+          Label {
+            x: cv.columnX(6); width: cv.columns[6].width - Style.space(8)
+            anchors.verticalCenter: parent.verticalCenter
+            text: line.modelData.proc
+            font.bold: line.modelData.score >= 3
+          }
+          Label {
+            x: cv.columnX(7); width: line.width - x - Style.space(10)
+            anchors.verticalCenter: parent.verticalCenter
+            text: (line.modelData.whitelisted ? "✓ " : line.modelData.known ? "≈ " : "") + line.modelData.reasons
+            color: cv.dim
+            font.pixelSize: Style.font.caption
+          }
+
+          MouseArea {
+            id: rowMouse
+            anchors.fill: parent
+            hoverEnabled: true
+            cursorShape: Qt.PointingHandCursor
+            onClicked: cv.select(line.index)
           }
         }
 
-        MouseArea {
-          anchors.fill: parent
-          cursorShape: Qt.PointingHandCursor
-          onClicked: cv.select(line.index)
+        Label {
+          anchors.centerIn: parent
+          visible: table.count === 0
+          text: cv.offline ? strings.t("offline.title") + "\n" + strings.t("offline.hint")
+                : cv.query !== "" ? strings.t("console.noMatches").arg(cv.query)
+                : strings.t("console.empty")
+          horizontalAlignment: Text.AlignHCenter
+          color: cv.dim
+          font.pixelSize: Style.font.body
         }
-      }
-
-      Label {
-        anchors.centerIn: parent
-        visible: table.count === 0
-        text: cv.offline ? strings.t("offline.title") + "\n" + strings.t("offline.hint")
-              : cv.query !== "" ? strings.t("console.noMatches").arg(cv.query)
-              : strings.t("console.empty")
-        horizontalAlignment: Text.AlignHCenter
-        color: cv.dim
-        font.pixelSize: Style.font.body
       }
     }
 
-    // details of the selected socket
+    // the inspector: the selected socket, or the event picked in the timeline
     Rectangle {
-      id: details
+      id: inspectorCard
       anchors.left: parent.left
       anchors.right: parent.right
       anchors.bottom: parent.bottom
-      height: Style.space(128)
-      radius: Style.space(4)
-      color: Util.alpha(cv.fg, 0.04)
+      height: Style.space(296)
+      radius: Style.space(6)
+      readonly property color edge: cv.inspected && cv.inspected.score >= 3
+                                    ? cv.levelColor(cv.inspected.level, cv.inspected.score) : cv.faint
+      color: cv.inspected && cv.inspected.score >= 3 ? Util.alpha(edge, 0.05) : Util.alpha(cv.fg, 0.035)
       border.width: 1
-      border.color: cv.selected && cv.selected.score >= 3 ? Util.alpha(cv.levelColor(cv.selected.level), 0.7) : cv.faint
-      visible: cv.selected !== null
+      border.color: cv.inspected && cv.inspected.score >= 3 ? Util.alpha(edge, 0.7) : cv.faint
 
       Rectangle {
         anchors.top: parent.top
         anchors.left: parent.left
-        anchors.leftMargin: Style.space(14)
-        width: Style.space(26)
-        height: 2
-        color: cv.selected ? cv.levelColor(cv.selected.level) : cv.faint
-      }
-
-      Label {
-        id: bigScore
-        x: Style.space(16)
-        anchors.verticalCenter: parent.verticalCenter
-        width: Style.space(64)
-        horizontalAlignment: Text.AlignHCenter
-        text: cv.selected ? String(cv.selected.score) : ""
-        color: cv.selected ? (cv.selected.score >= 3 ? cv.levelColor(cv.selected.level) : cv.dim) : cv.dim
-        font.pixelSize: Style.font.displayLarge * 1.4
-        font.bold: true
-      }
-      Label {
-        anchors.top: bigScore.bottom
-        anchors.horizontalCenter: bigScore.horizontalCenter
-        text: cv.selected ? strings.t("level." + cv.selected.level).toUpperCase() : ""
-        color: bigScore.color
-        font.pixelSize: Style.font.caption
-        font.letterSpacing: 1.4
-      }
-
-      Column {
-        anchors.left: bigScore.right
         anchors.leftMargin: Style.space(16)
-        anchors.right: parent.right
-        anchors.rightMargin: Style.space(16)
-        anchors.verticalCenter: parent.verticalCenter
-        spacing: Style.space(4)
+        width: Style.space(30)
+        height: 2
+        color: inspectorCard.edge === cv.faint ? Commons.Color.accent : inspectorCard.edge
+      }
 
-        Row {
-          spacing: Style.space(10)
-          Label {
-            text: cv.selected ? cv.selected.proc : ""
-            font.pixelSize: Style.font.title
-            font.bold: true
-          }
-          Label {
-            anchors.verticalCenter: parent.verticalCenter
-            text: cv.selected
-              ? cv.selected.proto + "  " + Model.endpoint(cv.selected.laddr, cv.selected.lport)
-                + (cv.selected.dir === "listen" ? "  " + cv.dirGlyphs.listen
-                   : "  " + (cv.selected.dir === "in" ? "⟵" : "⟶") + "  " + Model.endpoint(cv.selected.raddr, cv.selected.rport))
-              : ""
-            color: cv.dim
-          }
-          Repeater {
-            model: cv.selected ? [cv.selected.whitelisted ? "trusted" : "", cv.selected.known ? "known" : ""].filter(function(t) { return t !== "" }) : []
-            Rectangle {
-              required property string modelData
-              anchors.verticalCenter: parent.verticalCenter
-              width: tagText.implicitWidth + Style.space(14)
-              height: tagText.implicitHeight + Style.space(4)
-              radius: height / 2
-              color: Util.alpha(Commons.Color.accent, 0.14)
-              Label {
-                id: tagText
-                anchors.centerIn: parent
-                text: strings.t("detail." + parent.modelData)
-                color: Commons.Color.accent
-                font.pixelSize: Style.font.caption
-              }
-            }
-          }
-        }
-
-        Repeater {
-          model: Model.reasonList(cv.selected).slice(0, 3)
-          Label {
-            required property string modelData
-            width: parent.width
-            text: "› " + modelData
-            color: cv.fg
-          }
-        }
-        Label {
-          visible: cv.selected !== null && Model.reasonList(cv.selected).length === 0
-          text: strings.t("detail.noReasons")
-          color: Commons.Color.accent
-        }
-        Label {
-          visible: cv.selected !== null && cv.selected.sig !== ""
-          width: parent.width
-          text: cv.selected ? strings.t("detail.pattern").arg(cv.selected.sig) : ""
-          color: cv.dim
-          font.pixelSize: Style.font.caption
-        }
+      Inspector {
+        anchors.fill: parent
+        anchors.margins: Style.space(16)
+        visible: cv.inspected !== null
+        item: cv.inspected
+        isEvent: cv.pinnedEvent !== null
+        stillOpen: cv.pinnedEvent === null || Model.rowForEvent(cv.guard, cv.pinnedEvent) !== null
+        nowSec: cv.nowSec
+      }
+      Label {
+        anchors.centerIn: parent
+        visible: cv.inspected === null
+        text: cv.offline ? "" : strings.t("console.inspect")
+        color: cv.dim
       }
     }
   }

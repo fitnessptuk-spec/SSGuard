@@ -30,7 +30,7 @@ BarWidget {
   readonly property string status: Model.status(guard, nowSec, seenUntil)
   readonly property bool offline: status === "offline"
   readonly property int unseenCount: Model.unseenAlerts(guard, seenUntil).length
-  readonly property var threatRows: Model.threats(guard, 4)
+  readonly property var threatRows: Model.threats(guard, 3)
   readonly property var eventRows: Model.recentEvents(guard, 5)
 
   function close() { popupOpen = false }
@@ -38,10 +38,18 @@ BarWidget {
   // Closing the card marks everything in it as seen.
   onPopupOpenChanged: if (!popupOpen) acknowledge()
 
+  readonly property var history: source.history
+
   // The full-screen console (an overlay of this same plugin, SUPER + CTRL + G).
-  function openConsole() {
+  // `request` may name an event ({ ts, kind }) or a socket ({ key }) to open on.
+  // Only numbers and the row key (already validated text) go into the payload,
+  // and it is handed over as one argument – never through a shell.
+  function openConsole(request) {
     popupOpen = false
-    if (root.bar) root.bar.run("omarchy-shell shell toggle snax2.ssguard '{}'")
+    let payload = JSON.stringify(request && typeof request === "object" ? request : {})
+    let api = root.bar ? root.bar.shell : null
+    if (api && typeof api.summon === "function" && api.summon("snax2.ssguard", payload)) return
+    Util.execArgv(["omarchy-shell", "shell", "summon", "snax2.ssguard", payload])
   }
 
   // ───────────────────────── look ─────────────────────────
@@ -115,7 +123,7 @@ BarWidget {
     owner: root
     open: root.popupOpen
     borderColor: root.tone
-    contentWidth: popup.fittedContentWidth(Style.space(400))
+    contentWidth: popup.fittedContentWidth(Style.space(430))
     contentHeight: popup.fittedContentHeight(hud.implicitHeight)
 
     Hud {

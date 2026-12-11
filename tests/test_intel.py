@@ -217,5 +217,17 @@ class EnrichTest(unittest.TestCase):
         intel.close()
 
 
+
+class NotifyTextTest(unittest.TestCase):
+    def test_context_and_program_lines(self):
+        from ssguard.alerts import context_line, program_line
+        self.assertEqual(context_line({"cc": "DE", "city": "Frankfurt", "asn": 60729, "org": "X", "host": "h.example"}),
+                         "DE · Frankfurt · AS60729 X · h.example")
+        self.assertEqual(context_line({}), "")
+        self.assertEqual(program_line({"exe": "/tmp/x", "package": ""}), "/tmp/x (not from any package)")
+        self.assertEqual(program_line({"exe": "/usr/bin/curl", "package": "curl"}), "/usr/bin/curl (curl)")
+        self.assertEqual(program_line({"exe": "/usr/bin/curl"}), "/usr/bin/curl")
+
+
 if __name__ == "__main__":
     unittest.main()

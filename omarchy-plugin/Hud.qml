@@ -9,10 +9,13 @@ import "Model.js" as Model
 // The HUD card's content. Everything it shows comes from `host` (the bar
 // widget): parsed state, status and colours. Every string from the daemon is
 // untrusted, so all text goes through Label (PlainText).
+//
+// A threat or an event can be clicked: the console opens on it, with the
+// whole story (process, location, network owner, what each point means).
 Column {
   id: hud
   required property var host
-  spacing: Style.space(12)
+  spacing: Style.space(10)
 
   Commons.Translations { id: strings; directory: Qt.resolvedUrl("i18n") }
 
@@ -30,6 +33,7 @@ Column {
         text: "\u{F0437}"     // md-radar
         color: hud.host.tone
         font.pixelSize: Style.font.iconLarge
+        elide: Text.ElideNone
       }
       Column {
         anchors.verticalCenter: parent.verticalCenter
@@ -38,6 +42,7 @@ Column {
           font.pixelSize: Style.font.title
           font.bold: true
           font.letterSpacing: 3
+          elide: Text.ElideNone
         }
         Label {
           visible: !hud.host.offline
@@ -46,6 +51,7 @@ Column {
                 + (hud.host.guard.learning ? " · " + strings.t("hud.learning") : ""))
           color: hud.host.dim
           font.pixelSize: Style.font.caption
+          elide: Text.ElideNone
         }
       }
     }
@@ -68,6 +74,7 @@ Column {
         font.pixelSize: Style.font.caption
         font.bold: true
         font.letterSpacing: 1.4
+        elide: Text.ElideNone
       }
     }
   }
@@ -92,69 +99,83 @@ Column {
     }
   }
 
-  // stats
-  Row {
-    id: stats
+  // threat gauge + stats + activity
+  Card {
+    id: hero
     visible: !hud.host.offline
     width: parent.width
-    spacing: Style.space(6)
-    readonly property real tileWidth: (width - spacing * 3) / 4
-    StatTile { width: stats.tileWidth; caption: strings.t("stat.sockets"); value: hud.host.offline ? 0 : hud.host.guard.stats.conns }
-    StatTile { width: stats.tileWidth; caption: strings.t("stat.listeners"); value: hud.host.offline ? 0 : hud.host.guard.stats.listeners }
-    StatTile { width: stats.tileWidth; caption: strings.t("stat.inbound"); value: hud.host.offline ? 0 : hud.host.guard.stats.inbound }
-    StatTile {
-      width: stats.tileWidth
-      caption: strings.t("stat.alerts")
-      value: hud.host.offline ? 0 : hud.host.guard.stats.alerts
-      accentColor: value > 0 ? Commons.Color.urgent : Commons.Color.accent
-    }
-  }
+    highlighted: !hud.host.offline && hud.host.guard.worstScore >= 3
+    highlight: hud.host.tone
 
-  // threat meter: ten segments, coloured by how far up the scale they sit
-  Column {
-    visible: !hud.host.offline
-    width: parent.width
-    spacing: Style.space(6)
-    Item {
-      width: parent.width
-      height: meterTitle.implicitHeight
-      SectionTitle { id: meterTitle; width: parent.width - meterScore.implicitWidth - Style.space(8); title: strings.t("hud.threatLevel") }
-      Label {
-        id: meterScore
-        anchors.right: parent.right
-        text: (hud.host.offline ? 0 : Model.meterFill(hud.host.guard.worstScore)) + "/10"
-        color: hud.host.offline ? hud.host.dim : hud.host.levelColor(hud.host.guard.worstLevel)
-        font.pixelSize: Style.font.caption
-        font.bold: true
-      }
-    }
     Row {
-      id: meter
-      width: parent.width
-      spacing: Style.space(3)
-      readonly property int fill: hud.host.offline ? 0 : Model.meterFill(hud.host.guard.worstScore)
-      Repeater {
-        model: 10
-        Rectangle {
-          required property int index
-          width: (meter.width - meter.spacing * 9) / 10
-          height: Style.space(6)
-          radius: 1
-          color: index < meter.fill
-            ? (index >= 5 ? Commons.Color.urgent : index >= 2 ? Commons.Color.warning : Commons.Color.accent)
-            : hud.host.faint
-          Behavior on color { ColorAnimation { duration: Style.duration(180); easing.type: Easing.OutCubic } }
+      width: hero.bodyWidth
+      spacing: Style.space(14)
+      RingGauge {
+        id: gauge
+        width: Style.space(92)
+        height: width
+        value: hud.host.offline ? 0 : hud.host.guard.worstScore
+        color: hud.host.offline ? hud.host.dim
+               : hud.host.guard.worstScore >= 3 ? hud.host.levelColor(hud.host.guard.worstLevel) : Commons.Color.accent
+        centerText: hud.host.offline ? "–" : String(hud.host.guard.worstScore)
+        caption: strings.t("status." + hud.host.status).toUpperCase()
+        centerSize: width * 0.3
+      }
+      Column {
+        width: parent.width - gauge.width - parent.spacing
+        anchors.verticalCenter: gauge.verticalCenter
+        spacing: Style.space(8)
+        Row {
+          spacing: Style.space(14)
+          Repeater {
+            model: [
+              { key: "sockets", value: hud.host.offline ? 0 : hud.host.guard.stats.conns, alert: false },
+              { key: "listeners", value: hud.host.offline ? 0 : hud.host.guard.stats.listeners, alert: false },
+              { key: "inbound", value: hud.host.offline ? 0 : hud.host.guard.stats.inbound, alert: false },
+              { key: "alerts", value: hud.host.offline ? 0 : hud.host.guard.stats.alerts, alert: true }
+            ]
+            Column {
+              id: stat
+              required property var modelData
+              Label {
+                text: Commons.I18n.formatNumber(stat.modelData.value)
+                color: stat.modelData.alert && stat.modelData.value > 0 ? Commons.Color.urgent : hud.host.fg
+                font.pixelSize: Style.font.title
+                font.bold: true
+                elide: Text.ElideNone
+              }
+              Label {
+                text: strings.t("stat." + stat.modelData.key).toUpperCase()
+                color: hud.host.dim
+                font.pixelSize: Style.font.caption * 0.9
+                font.letterSpacing: 0.8
+                elide: Text.ElideNone
+              }
+            }
+          }
+        }
+        Sparkline {
+          width: parent.width
+          height: Style.space(36)
+          series: [
+            { values: Model.series(hud.host.history, "conns"), color: Commons.Color.accent, fill: true },
+            { values: Model.series(hud.host.history, "threats"), color: Commons.Color.urgent, fill: false }
+          ]
         }
       }
     }
   }
 
-  // riskiest sockets
-  Column {
+  // riskiest sockets – click to open the console on one
+  Card {
+    id: threatCard
     visible: !hud.host.offline
     width: parent.width
-    spacing: Style.space(6)
-    SectionTitle { title: strings.t("hud.threats") }
+    title: strings.t("hud.threats")
+    icon: "\u{F0026}"        // md-alert
+    trailing: hud.host.threatRows.length > 0 ? Commons.I18n.formatNumber(hud.host.threatRows.length) : ""
+    trailingColor: hud.host.tone
+
     Label {
       visible: hud.host.threatRows.length === 0
       text: hud.host.glyphs.secure + "  " + strings.t("hud.noThreats")
@@ -162,25 +183,24 @@ Column {
     }
     Repeater {
       model: hud.host.threatRows
-      Item {
+      Rectangle {
         id: threat
         required property var modelData
-        width: parent.width
-        height: threatText.implicitHeight + Style.space(6)
+        readonly property color levelTone: hud.host.levelColor(modelData.level)
+        width: threatCard.bodyWidth
+        height: threatText.implicitHeight + Style.space(10)
+        radius: Style.space(4)
+        color: threatMouse.containsMouse ? Util.alpha(levelTone, 0.12) : Util.alpha(levelTone, 0.05)
+        border.width: 1
+        border.color: Util.alpha(levelTone, threatMouse.containsMouse ? 0.7 : 0.3)
 
-        Rectangle {
-          width: 3
-          height: parent.height
-          radius: 1
-          color: hud.host.levelColor(threat.modelData.level)
-        }
         Label {
           id: scoreText
-          x: Style.space(10)
-          width: Style.space(22)
+          x: Style.space(6)
+          width: Style.space(28)
           anchors.verticalCenter: parent.verticalCenter
           text: String(threat.modelData.score)
-          color: hud.host.levelColor(threat.modelData.level)
+          color: threat.levelTone
           font.pixelSize: Style.font.title
           font.bold: true
           horizontalAlignment: Text.AlignHCenter
@@ -190,30 +210,53 @@ Column {
           anchors.left: scoreText.right
           anchors.leftMargin: Style.space(8)
           anchors.right: parent.right
+          anchors.rightMargin: Style.space(8)
           anchors.verticalCenter: parent.verticalCenter
-          Label {
+          Row {
             width: parent.width
-            text: threat.modelData.proc + "  " + hud.host.dirGlyphs[threat.modelData.dir] + " "
-                  + threat.modelData.proto + " " + Model.peer(threat.modelData)
-            font.bold: true
+            spacing: Style.space(6)
+            Label {
+              id: threatTitle
+              width: Math.min(implicitWidth, parent.width - threatCc.width - Style.space(6))
+              text: threat.modelData.proc + "  " + hud.host.dirGlyphs[threat.modelData.dir] + " " + Model.peer(threat.modelData)
+              font.bold: true
+            }
+            Chip { id: threatCc; anchors.verticalCenter: threatTitle.verticalCenter; text: threat.modelData.peerInfo.cc; fontSize: Style.font.caption * 0.85 }
           }
           Label {
             width: parent.width
-            text: threat.modelData.reasons
+            visible: text !== ""
+            text: [Model.network(threat.modelData.peerInfo), Model.place(threat.modelData.peerInfo)]
+                  .filter(function(x) { return x !== "" }).join("  ·  ")
             color: hud.host.dim
             font.pixelSize: Style.font.caption
           }
+          Label {
+            width: parent.width
+            text: "› " + Model.topReason(threat.modelData)
+            color: threat.levelTone
+            font.pixelSize: Style.font.caption
+          }
+        }
+        MouseArea {
+          id: threatMouse
+          anchors.fill: parent
+          hoverEnabled: true
+          cursorShape: Qt.PointingHandCursor
+          onClicked: hud.host.openConsole({ key: Model.rowKey(threat.modelData) })
         }
       }
     }
   }
 
-  // event timeline
-  Column {
+  // event timeline – click to open the console on one
+  Card {
+    id: eventCard
     visible: !hud.host.offline
     width: parent.width
-    spacing: Style.space(4)
-    SectionTitle { title: strings.t("hud.events") }
+    title: strings.t("hud.events")
+    icon: "\u{F11FC}"        // md-timeline_clock_outline
+
     Label {
       visible: hud.host.eventRows.length === 0
       text: strings.t("hud.noEvents")
@@ -221,37 +264,71 @@ Column {
     }
     Repeater {
       model: hud.host.eventRows
-      Row {
+      Rectangle {
         id: ev
         required property var modelData
-        width: parent.width
-        spacing: Style.space(8)
-        Label {
-          text: new Date(ev.modelData.ts * 1000).toLocaleTimeString(Qt.locale(Commons.I18n.formatLocale), "HH:mm:ss")
-          color: hud.host.dim
-          font.pixelSize: Style.font.caption
+        readonly property bool isAlert: modelData.kind === "ALERT"
+        readonly property color kindTone: isAlert ? hud.host.levelColor(modelData.level) : hud.host.dim
+        width: eventCard.bodyWidth
+        height: evCol.implicitHeight + Style.space(6)
+        radius: Style.space(4)
+        color: evMouse.containsMouse ? Util.alpha(hud.host.fg, 0.06) : "transparent"
+
+        Column {
+          id: evCol
+          x: Style.space(4)
+          width: parent.width - Style.space(8)
           anchors.verticalCenter: parent.verticalCenter
+          Row {
+            width: parent.width
+            spacing: Style.space(8)
+            Label {
+              id: evTime
+              anchors.verticalCenter: parent.verticalCenter
+              text: new Date(ev.modelData.ts * 1000).toLocaleTimeString(Qt.locale(Commons.I18n.formatLocale), "HH:mm:ss")
+              color: hud.host.dim
+              font.pixelSize: Style.font.caption
+              elide: Text.ElideNone
+            }
+            Label {
+              id: evKind
+              width: Style.space(58)
+              anchors.verticalCenter: parent.verticalCenter
+              text: strings.t("kind." + ev.modelData.kind).toUpperCase()
+              color: ev.kindTone
+              font.pixelSize: Style.font.caption
+              font.bold: ev.isAlert
+              font.letterSpacing: 0.8
+            }
+            Label {
+              id: evWhat
+              anchors.verticalCenter: parent.verticalCenter
+              width: Math.min(implicitWidth, parent.width - evTime.width - evKind.width - evCc.width - Style.space(24))
+              text: ev.modelData.process + "  " + hud.host.dirGlyphs[ev.modelData.direction] + " " + Model.peer(ev.modelData)
+            }
+            Chip { id: evCc; anchors.verticalCenter: parent.verticalCenter; text: ev.modelData.peerInfo.cc; fontSize: Style.font.caption * 0.85 }
+          }
+          Label {
+            visible: ev.isAlert
+            x: evTime.width + evKind.width + Style.space(16)
+            width: parent.width - x
+            text: ev.isAlert ? Model.topReason(ev.modelData) : ""
+            color: ev.kindTone
+            font.pixelSize: Style.font.caption
+          }
         }
-        Label {
-          width: Style.space(64)
-          text: strings.t("kind." + ev.modelData.kind).toUpperCase()
-          color: ev.modelData.kind === "ALERT" ? hud.host.levelColor(ev.modelData.level) : hud.host.dim
-          font.pixelSize: Style.font.caption
-          font.bold: ev.modelData.kind === "ALERT"
-          font.letterSpacing: 0.8
-          anchors.verticalCenter: parent.verticalCenter
-        }
-        Label {
-          width: parent.width - x
-          text: ev.modelData.process + "  " + hud.host.dirGlyphs[ev.modelData.direction] + " " + Model.peer(ev.modelData)
-          anchors.verticalCenter: parent.verticalCenter
+        MouseArea {
+          id: evMouse
+          anchors.fill: parent
+          hoverEnabled: true
+          cursorShape: Qt.PointingHandCursor
+          onClicked: hud.host.openConsole({ ts: ev.modelData.ts, kind: ev.modelData.kind })
         }
       }
     }
   }
 
   // footer
-  Rectangle { width: parent.width; height: 1; color: hud.host.faint }
   Label {
     id: footerText
     width: parent.width
@@ -261,6 +338,7 @@ Column {
           + (hud.host.guard.baselineSize > 0
              ? " · " + strings.tn("footer.baseline", hud.host.guard.baselineSize).arg(Commons.I18n.formatNumber(hud.host.guard.baselineSize))
              : "")
+          + (hud.host.guard.geo && (hud.host.guard.geo.city || hud.host.guard.geo.asn) ? " · " + strings.t("geo.credit") : "")
     color: hud.host.dim
     font.pixelSize: Style.font.caption
   }
@@ -289,7 +367,7 @@ Column {
       fontFamily: hud.host.family
       fontSize: Style.font.bodySmall
       bordered: true
-      onClicked: hud.host.openConsole()
+      onClicked: hud.host.openConsole({})
     }
   }
 }

@@ -32,7 +32,13 @@ Item {
   property real nowSec: Date.now() / 1000
   readonly property bool offline: Model.isStale(guard, nowSec)
 
-  onGuardChanged: nowSec = Date.now() / 1000
+  // Recent samples (one per state update) for the activity sparkline.
+  property var history: []
+
+  onGuardChanged: {
+    nowSec = Date.now() / 1000
+    history = Model.pushHistory(history, guard)
+  }
 
   Timer {
     interval: gs.tickInterval
