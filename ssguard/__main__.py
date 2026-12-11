@@ -1,4 +1,4 @@
-"""Pozwala uruchomić SSGuard przez: python3 -m ssguard"""
+"""Lets you run SSGuard with: python3 -m ssguard"""
 import sys
 
 from .cli import main

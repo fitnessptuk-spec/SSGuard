@@ -1,58 +1,58 @@
 # ─────────────────────────────────────────────────────────────────
-#  SSGuard – przykładowa konfiguracja
+#  SSGuard – example configuration
 #
-#  Skopiuj do:
-#    ~/.config/ssguard/ssguard.conf   (dla użytkownika)
-#    /etc/ssguard/ssguard.conf        (systemowo, dla usługi)
-#  Kolejność szukania: ./ssguard.conf → ~/.config/… → /etc/…
-#  root (sudo / usługa) czyta TYLKO /etc/ssguard/ssguard.conf, a plik musi
-#  należeć do roota i nie być zapisywalny przez innych (chmod 644).
+#  Copy to:
+#    ~/.config/ssguard/ssguard.conf   (per user)
+#    /etc/ssguard/ssguard.conf        (system-wide, for the service)
+#  Search order: ./ssguard.conf → ~/.config/… → /etc/…
+#  root (sudo / service) reads ONLY /etc/ssguard/ssguard.conf, and the file
+#  must be owned by root and not writable by others (chmod 644).
 # ─────────────────────────────────────────────────────────────────
 
 [watch]
-# co ile sekund odpytywać ss
+# how often to poll ss, in seconds
 interval = 2
-# minimalny wynik zagrożenia (0-10+) wywołujący ALERT
-# skala: 1-2 INFO, 3-5 OSTRZEŻENIE, 6+ KRYTYCZNY
+# minimum threat score (0-10+) that raises an ALERT
+# scale: 1-2 INFO, 3-5 WARNING, 6+ CRITICAL
 alert_threshold = 3
-# plik stanu JSON dla widżetów (np. paska Omarchy); puste = wyłączony
-# domyślnie: /run/ssguard/state.json (root) lub $XDG_RUNTIME_DIR/ssguard/state.json
+# JSON state file for widgets (e.g. the Omarchy bar); empty = disabled
+# default: /run/ssguard/state.json (root) or $XDG_RUNTIME_DIR/ssguard/state.json
 #state_file =
 
 [whitelist]
-# lokalne porty usług, które TY postawiłeś (brak alarmu „przychodzące z Internetu”)
+# local ports of services YOU run (no "inbound from the Internet" alert)
 ports = 22
-# zaufane sieci/IP zdalne – ruch z nich i do nich nie podnosi wyniku sieciowego
+# trusted remote networks/IPs – traffic to and from them doesn't raise the network score
 remote_cidrs = 127.0.0.0/8, 10.0.0.0/8, 172.16.0.0/12, 192.168.0.0/16, fe80::/10, ::1/128
-# procesy, które znasz i ufasz: nazwa (musi pasować też do pliku wykonywalnego,
-# więc proces nie podszyje się zmianą własnej nazwy) albo pełna ścieżka exe
+# processes you know and trust: a name (it must also match the executable's file
+# name, so a process can't impersonate one by renaming itself) or a full exe path
 processes = firefox, chromium, sshd, systemd-resolve, NetworkManager
 
 [rules]
-# on = alarmuj także zwykły ruch w sieci lokalnej (więcej szumu)
+# on = also alert on ordinary local-network traffic (noisier)
 paranoid = off
 
 [baseline]
-# baza wiedzy o normalnym ruchu – zbierana przez `ssguard --learn`
-# znane wzorce nie podbijają części sieciowej wyniku (czerwone flagi procesu zawsze działają)
+# baseline of normal traffic – collected with `ssguard --learn`
+# known patterns don't raise the network score (process red flags always apply)
 enabled = on
-# domyślnie: /var/lib/ssguard/baseline.json (root) lub ~/.local/state/ssguard/baseline.json
+# default: /var/lib/ssguard/baseline.json (root) or ~/.local/state/ssguard/baseline.json
 #file =
 
 [alerts]
-# „dzwonek” w terminalu przy alercie
+# terminal bell on an alert
 terminal_bell = on
-# powiadomienia desktopowe (notify-send); pokazywane od notify_threshold wzwyż
+# desktop notifications (notify-send); shown from notify_threshold upwards
 notify = on
 notify_threshold = 4
-# minimalny odstęp między powiadomieniami o tym samym źródle (sekundy)
+# minimum gap between notifications about the same source (seconds)
 notify_cooldown = 120
-# log JSONL wszystkich zdarzeń (puste = wyłączony)
-# domyślnie: /var/log/ssguard/events.jsonl (root) lub ~/.local/state/ssguard/events.jsonl
+# JSONL log of all events (empty = disabled)
+# default: /var/log/ssguard/events.jsonl (root) or ~/.local/state/ssguard/events.jsonl
 #log_file =
-# rotacja: po przekroczeniu rozmiaru (MB) log przechodzi w .1, .2 …; tyle starych zostaje
+# rotation: past this size (MB) the log moves to .1, .2 …; this many old files are kept
 log_max_mb = 10
 log_keep = 3
-# opcjonalny własny skrypt wywoływany przy ALERT; dostaje JSON zdarzenia na stdin
-# jako root: skrypt i wszystkie katalogi nad nim muszą należeć do roota (bez zapisu dla innych)
+# optional script run on every ALERT; it gets the event JSON on stdin
+# as root: the script and every directory above it must be owned by root (not writable by others)
 hook =

@@ -1,235 +1,236 @@
-# SSGuard 🔭 — żywy monitor połączeń z wykrywaniem intruzów
+# SSGuard 🔭 — a live connection monitor with intrusion detection
 
-**`ss -tunap`, ale na żywo.** SSGuard co kilka sekund zrzuca tablicę gniazd TCP/UDP,
-wykrywa **nowe połączenia i nowe porty nasłuchu**, ocenia ryzyko regułami
-(Internet, podejrzane porty, procesy z `/tmp`, usunięte binarki) i **alarmuje**:
-kolorowy terminal, powiadomienia desktopowe, log JSONL, opcjonalnie Twój własny skrypt.
+**`ss -tunap`, but live.** Every few seconds SSGuard snapshots the TCP/UDP socket table,
+detects **new connections and new listening ports**, scores the risk with rules
+(Internet, suspicious ports, processes running from `/tmp`, deleted binaries) and **alerts**:
+coloured terminal, desktop notifications, a JSONL log and, optionally, your own script.
 
 ```text
-SSGUARD ▏ pon, 02 lis 2026, 16:03 ▏ gniazda: 42 ▏ nasłuchy: 14 ▏ wejściowe: 1 ▏ alarmy w sesji: 2
+SSGUARD ▏ Mon, 02 Nov 2026 16:03:22 ▏ sockets: 42 ▏ listeners: 14 ▏ inbound: 1 ▏ alerts this session: 2
 ────────────────────────────────────────────────────────────────────────────────
-PRO  LOKALNIE              ZDALNIE               KIER.      PROCES                 POZIOM       UZASADNIENIE
-tcp  127.0.0.1:8099         127.0.0.1:43520       wejściowe  xmrig(12)              KRYTYCZNY    proces działa z katalogu ty…
-tcp  192.168.1.20:22        45.148.10.12:4444     wejściowe  sshd(812)              OSTRZEŻENIE  przychodzące z Internetu…
-tcp  192.168.100.22:52878   142.251.9.188:5228    wychodzące (?)                    INFO         zdalny adres publiczny (Int…
+PRO  LOCAL                 REMOTE                DIR        PROCESS                LEVEL        REASONS
+tcp  127.0.0.1:8099        127.0.0.1:43520       inbound    xmrig(12)              CRITICAL     process running from a temp…
+tcp  192.168.1.20:22       45.148.10.12:4444     inbound    sshd(812)              WARNING      inbound connection from the…
+tcp  192.168.100.22:52878  142.251.9.188:5228    outbound   chrome(2743)           INFO ≈
 ────────────────────────────────────────────────────────────────────────────────
-OSTATNIE ZDARZENIA
- 16:03:21 ALARM          KRYTYCZNY   tcp 127.0.0.1:8099 → 0.0.0.0:0 [nasłuch] xmrig(12) — nowy nasłuch…
- 16:03:22 NOWE           INFO        tcp 127.0.0.1:43520 → 127.0.0.1:8099 [wychodzące] python3(15)
+RECENT EVENTS
+ 16:03:21 ALERT         CRITICAL tcp 127.0.0.1:8099 → 0.0.0.0:0 [listen] xmrig(12) — new listener…
+ 16:03:22 NEW-LISTEN    INFO     tcp 127.0.0.1:5432 → 0.0.0.0:0 [listen] postgres(901)
 ```
 
 ---
 
-## Możliwości
+## Features
 
-- 📡 **Live tabela** wszystkich gniazd tcp/udp (jak `ss -tunap`, odświeżana w pętli)
-- 🚨 **Wykrywanie zdarzeń**: nowe połączenie, zamknięcie, **nowy port nasłuchu** (typowy
-  ślad backdoora!), zniknięcie nasłuchu
-- 🧠 **Ocena zagrożeń 0–10+ pkt** z konkretnymi uzasadnieniami (po polsku)
-- 🔔 **Alerty**: dzwonek terminala, `notify-send`, log JSONL, zewnętrzny hook (stdin=JSON)
-- ✅ **Whitelisty**: porty, procesy, sieci CIDR — czerwone flagi procesów przechodzą
-  zawsze (zaufany proces z `/tmp` nadal alarmuje)
-- 🎓 **Tryb nauki** (`--learn`): SSGuard zapamiętuje normalny ruch Twojej maszyny
-  i potem alarmuje głównie o **nowościach** — dużo mniej fałszywych alarmów
-- 🧾 **Plik stanu JSON** (`/run/ssguard/state.json`) dla widżetów, np. paska Omarchy
-- 📄 **Tryby**: `live` (ekran), `stream` (linie zdarzeń — idealny do journal/systemd),
-  `--once` (jeden zrzut), `--json` (maszynowy zrzut)
-- 🧩 **Zero zależności** — czysty Python 3 (stdlib) + `ss` z iproute2
+- 📡 **Live table** of all tcp/udp sockets (like `ss -tunap`, refreshed in a loop)
+- 🚨 **Event detection**: new connection, closed connection, **new listening port** (a
+  classic backdoor trace!), listener gone
+- 🧠 **Threat score 0–10+** with concrete, human-readable reasons
+- 🔔 **Alerts**: terminal bell, `notify-send`, JSONL log, external hook (stdin = JSON)
+- ✅ **Whitelists**: ports, processes, CIDR networks — process red flags always get
+  through (a trusted process running from `/tmp` still alerts)
+- 🎓 **Learning mode** (`--learn`): SSGuard records your machine's normal traffic and
+  afterwards alerts mostly about **what's new** — far fewer false positives
+- 🧾 **JSON state file** (`/run/ssguard/state.json`) for widgets, e.g. the Omarchy bar
+- 📄 **Modes**: `live` (screen), `stream` (event lines — perfect for journald/systemd),
+  `--once` (single snapshot), `--json` (machine-readable snapshot)
+- 🧩 **Zero dependencies** — pure Python 3 (stdlib) + `ss` from iproute2
 
-## Wymagania
+## Requirements
 
-- Linux + Python 3.10+ + `ss` (pakiet **iproute2** — jest w każdej dystrybucji)
-- `sudo` — żeby widzieć procesy i nazwy programów **wszystkich** użytkowników
-  (bez roota też działa, ale procesy innych pokażą `(?)`)
-- Opcjonalnie: `libnotify` (`notify-send`) dla powiadomień desktopowych
+- Linux + Python 3.10+ + `ss` (package **iproute2** — present on every distribution)
+- `sudo` — to see processes and program names of **all** users
+  (it works without root too, but other users' processes show as `(?)`)
+- Optional: `libnotify` (`notify-send`) for desktop notifications
 
-## Szybki start (z repozytorium)
+## Quick start (from the repository)
 
 ```bash
-./bin/ssguard                # widok live (bez roota: tylko Twoje procesy)
-sudo ./bin/ssguard           # pełny monitoring – tak polecam uruchamiać
+./bin/ssguard                # live view (without root: only your processes)
+sudo ./bin/ssguard           # full monitoring – the recommended way to run it
 ```
 
-albo:
+or:
 
 ```bash
 python3 -m ssguard
-sudo python3 -m ssguard -i 1          # odświeżanie co 1 s
+sudo python3 -m ssguard -i 1          # refresh every second
 ```
 
-## Instalacja
+## Installation
 
 ```bash
-make install          # systemowo: /usr/local/bin/ssguard + /etc/ssguard/ssguard.conf
-make user-install     # tylko dla użytkownika: ~/.local/bin/ssguard
-make service          # jak wyżej + usługa systemd (monitoring cały czas w tle)
-make test             # testy jednostkowe
+make install          # system-wide: /usr/local/bin/ssguard + /etc/ssguard/ssguard.conf
+make user-install     # just for you: ~/.local/bin/ssguard
+make service          # as above + a systemd service (monitoring in the background)
+make test             # unit tests
 ```
 
-ręcznie: `sudo ./install.sh [--user] [--service]`, odinstalowanie: `sudo ./install.sh --uninstall`.
+Manually: `sudo ./install.sh [--user] [--service]`, uninstall: `sudo ./install.sh --uninstall`.
 
-**Usługa systemd** zapisuje zdarzenia do journala (tryb `stream`). Działa jako root,
-ale z utwardzeniem: tylko potrzebne uprawnienia (`CAP_SYS_PTRACE`,
-`CAP_DAC_READ_SEARCH`, `CAP_SETUID/GID`), system plików tylko do odczytu poza
-własnymi katalogami (`/run/ssguard`, `/var/lib/ssguard`, `/var/log/ssguard`):
+The **systemd service** writes events to the journal (`stream` mode). It runs as root,
+but hardened: only the capabilities it needs (`CAP_SYS_PTRACE`,
+`CAP_DAC_READ_SEARCH`, `CAP_SETUID/GID`) and a read-only file system apart from its
+own directories (`/run/ssguard`, `/var/lib/ssguard`, `/var/log/ssguard`):
 
 ```bash
-journalctl -u ssguard -f        # podgląd na żywo
+journalctl -u ssguard -f        # follow live
 systemctl status ssguard
 ```
 
-## Jak SSGuard ocenia zagrożenia
+## How SSGuard scores threats
 
-| Sytuacja | Punkty |
+| Situation | Points |
 |---|---|
-| Zdalny adres publiczny (Internet) | +2 |
-| Połączenie przychodzące z Internetu na nie-whitelistowany port | +2 |
-| Podejrzany port zdalny (4444, 31337, 1337, 9001, 6667, …) | +3 |
-| Proces uruchomiony z `/tmp`, `/var/tmp`, `/dev/shm` | +4 |
-| Podejrzane narzędzie (nc/ncat/socat/xmrig/masscan/…) | +4 |
-| Binarka **usunięta z dysku** w trakcie działania (malware!) | +5 |
-| Proces uruchomiony **z pamięci** (`memfd:`, malware bez pliku) | +6 |
-| Binarka podmieniona przez **aktualizację pakietu** (np. po `pacman -Syu`) | 0 (tylko informacja) |
-| Nowy nasłuch na `0.0.0.0`/`::` (nie-whitelistowany) | +3 |
-| Gniazdo bez ustalonego procesu (jako root) | +2 |
-| Ruch z LAN w trybie `--paranoid` | +1 |
+| Public remote address (Internet) | +2 |
+| Inbound connection from the Internet to a non-whitelisted port | +2 |
+| Suspicious remote port (4444, 31337, 1337, 9001, 6667, …) | +3 |
+| Process started from `/tmp`, `/var/tmp`, `/dev/shm` | +4 |
+| Suspicious tool (nc/ncat/socat/xmrig/masscan/…) | +4 |
+| Binary **deleted from disk** while running (malware!) | +5 |
+| Process running **from memory** (`memfd:`, fileless malware) | +6 |
+| Binary replaced by a **package upgrade** (e.g. after `pacman -Syu`) | 0 (info only) |
+| New listener on `0.0.0.0`/`::` (not whitelisted, not in the baseline) | +3 |
+| Socket whose process can't be determined (as root) | +2 |
+| LAN traffic in `--paranoid` mode | +1 |
 
-**Poziomy:** `INFO` (1–2), `OSTRZEŻENIE` (3–5), `KRYTYCZNY` (6+).
-**ALERT** powstaje, gdy wynik ≥ `alert_threshold` (domyślnie 3). Whitelista i baza
-wiedzy czyszczą część sieciową, ale **nigdy** nie ukrywają czerwonych flag procesu.
+**Levels:** `INFO` (1–2), `WARNING` (3–5), `CRITICAL` (6+).
+An **ALERT** is raised when the score ≥ `alert_threshold` (default 3). The whitelist and
+the baseline clear the network part, but **never** hide process red flags.
 
-Podejrzane narzędzia rozpoznawane są po nazwie procesu **i** po pliku wykonywalnym —
-zmiana nazwy procesu (`xmrig` udający `kworker`) nic nie da. Z tego samego powodu
-wpis whitelisty `firefox` pasuje tylko do procesu, którego plik też nazywa się
-`firefox` (można też podać pełną ścieżkę, np. `/usr/lib/firefox/firefox`).
+Suspicious tools are recognised by the process name **and** by the executable — renaming
+the process (`xmrig` posing as `kworker`) doesn't help. For the same reason the whitelist
+entry `firefox` only matches a process whose executable is also called `firefox` (you can
+also give a full path, e.g. `/usr/lib/firefox/firefox`).
 
-## Opcje CLI
+## CLI options
 
 ```
--i, --interval SEK        odstęp odpytywania (domyślnie 2)
--m, --mode live|stream    tryb wyświetlania (live; stream gdy brak terminala)
-    --once                pojedynczy zrzut i wyjście
-    --json                pojedynczy zrzut jako JSON
--t, --alert-threshold N   próg ALERT (domyślnie 3)
-    --paranoid            alarmuj też ruch z sieci lokalnych
-    --whitelist-port 22,2049        porty lokalne bez alarmów
-    --whitelist-process firefox,sshd  zaufane procesy
-    --whitelist-cidr 192.168.0.0/16 zaufane sieci zdalne
--c, --config PLIK         plik INI (inaczej: ./ → ~/.config/ssguard/ → /etc/ssguard/)
-    --learn               tryb nauki: dopisuj normalny ruch do bazy wiedzy
-    --no-baseline         ignoruj bazę wiedzy
-    --baseline-file PLIK  plik bazy wiedzy
-    --state-file PLIK / --no-state  plik stanu JSON dla widżetów
-    --log-file PLIK / --no-log      log JSONL zdarzeń
-    --no-notify / --no-color        wyłącz powiadomienia / kolory
+-i, --interval SEC        polling interval (default 2)
+-m, --mode live|stream    display mode (live; stream when there is no terminal)
+    --once                single snapshot and exit
+    --json                single snapshot as JSON
+-t, --alert-threshold N   ALERT threshold (default 3)
+    --paranoid            also alert on local-network traffic
+    --whitelist-port 22,2049          local ports without alerts
+    --whitelist-process firefox,sshd  trusted processes
+    --whitelist-cidr 192.168.0.0/16   trusted remote networks
+    --learn               learning mode: add normal traffic to the baseline
+    --no-baseline         ignore the baseline
+    --baseline-file FILE  baseline file
+    --state-file FILE / --no-state  JSON state file for widgets
+-c, --config FILE         INI file (otherwise: ./ → ~/.config/ssguard/ → /etc/ssguard/)
+    --log-file FILE / --no-log      JSONL event log
+    --no-notify / --no-color        disable notifications / colours
 ```
 
-Przykłady:
+Examples:
 
 ```bash
-sudo ssguard -i 1 -t 2                       # czuły: alarmuj od 2 pkt
-sudo ssguard --whitelist-port 22,2049,5432   # moje usługi bez alarmów
-ssguard --once                               # ładniejszy odpowiednik ss -tunap
-ssguard --json | jq '.[] | select(.score>2)' # filtruj groźne gniazda w skryptach
+sudo ssguard -i 1 -t 2                       # sensitive: alert from 2 points
+sudo ssguard --whitelist-port 22,2049,5432   # my services, no alerts
+ssguard --once                               # a nicer ss -tunap
+ssguard --json | jq '.[] | select(.score>2)' # filter risky sockets in scripts
 ```
 
-## Konfiguracja (INI)
+## Configuration (INI)
 
-Skopiuj `config/ssguard.conf.example` do `~/.config/ssguard/ssguard.conf`
-lub `/etc/ssguard/ssguard.conf` i dostosuj sekcje: `[watch]`, `[whitelist]`,
-`[rules]`, `[alerts]`. Wszystko opisane komentarzami w pliku.
+Copy `config/ssguard.conf.example` to `~/.config/ssguard/ssguard.conf`
+or `/etc/ssguard/ssguard.conf` and adjust the sections `[watch]`, `[whitelist]`,
+`[rules]`, `[baseline]`, `[alerts]`. Everything is explained by comments in the file.
 
-## Tryb nauki (baza wiedzy)
+## Learning mode (baseline)
 
-Każda maszyna ma swój „normalny” ruch: przeglądarka do 443, komunikator do 5222,
-Twoje usługi nasłuchujące. Zamiast whitelistować to ręcznie, niech SSGuard się nauczy:
+Every machine has its own "normal" traffic: the browser to 443, a messenger to 5222,
+your own listening services. Instead of whitelisting all of it by hand, let SSGuard learn:
 
 ```bash
-sudo ssguard --learn            # zostaw na kilka godzin – najlepiej na dobę normalnej pracy
+sudo ssguard --learn            # leave it running for a few hours – ideally a day of normal use
 ```
 
-Zapamiętywany jest wzorzec **proces | kierunek | protokół | port usługi** (bez adresu
-zdalnego, bo CDN-y go ciągle zmieniają), np. `firefox|out|tcp|443`. Nigdy nie trafiają
-tam gniazda z czerwonymi flagami ani bez ustalonego procesu. Potem znane wzorce
-(oznaczone `≈`) nie podbijają wyniku, a znany nasłuch po restarcie usługi nie
-alarmuje jako „nowy”. Zostają alarmy o tym, czego jeszcze nie było.
+It records the pattern **process | direction | protocol | service port** (no remote
+address, because CDNs keep changing it), e.g. `firefox|out|tcp|443`. Sockets with red
+flags or without a known process are never recorded. Afterwards known patterns
+(marked `≈`) don't raise the score, and a known listener that comes back after a service
+restart isn't reported as "new". What remains are alerts about things never seen before.
 
-Baza: `/var/lib/ssguard/baseline.json` (root) lub `~/.local/state/ssguard/baseline.json`.
-Zacząć od nowa = usunąć plik. Pominąć jednorazowo: `--no-baseline`.
+Baseline: `/var/lib/ssguard/baseline.json` (root) or `~/.local/state/ssguard/baseline.json`.
+To start over, delete the file. To ignore it once: `--no-baseline`.
 
-## Plik stanu dla widżetów
+## State file for widgets
 
-W trakcie działania SSGuard co cykl zapisuje (atomowo) `state.json`: statystyki,
-najgorszy poziom, 50 najgroźniejszych gniazd i 20 ostatnich zdarzeń. Usługa pisze do
-`/run/ssguard/state.json` (czytelny dla użytkowników), zwykły użytkownik do
-`$XDG_RUNTIME_DIR/ssguard/state.json`. Z tego pliku korzystają widżety paska.
+While running, SSGuard writes `state.json` (atomically) every cycle: stats, the worst
+level, the 50 riskiest sockets and the 20 most recent events. The service writes to
+`/run/ssguard/state.json` (readable by users); a regular user writes to
+`$XDG_RUNTIME_DIR/ssguard/state.json`. Bar widgets read this file.
 
-> Pola tekstowe (np. nazwa procesu) pochodzą od obserwowanych programów, czyli
-> potencjalnie od intruza — wyświetlaj je jako zwykły tekst, nigdy jako HTML/markup.
+> Text fields (e.g. the process name) come from the programs being watched, i.e.
+> potentially from an intruder — display them as plain text, never as HTML/markup.
 
-## Log i hook
+## Log and hook
 
-Każde zdarzenie trafia do logu JSONL (domyślnie `~/.local/state/ssguard/events.jsonl`,
-jako root `/var/log/ssguard/events.jsonl`). Log jest rotowany po `log_max_mb`
-(domyślnie 10 MB), zostaje `log_keep` starych plików:
+Every event goes to a JSONL log (default `~/.local/state/ssguard/events.jsonl`,
+as root `/var/log/ssguard/events.jsonl`). The log is rotated past `log_max_mb`
+(default 10 MB), keeping `log_keep` old files:
 
 ```json
 {"kind":"ALERT","level":"CRITICAL","score":8,"proto":"tcp","laddr":"127.0.0.1","lport":8099,
  "raddr":"127.0.0.1","rport":43520,"direction":"in","process":"xmrig(12)",
- "reasons":["proces działa z katalogu tymczasowego (/tmp/xmrig, pid 12)"],
+ "reasons":["process running from a temp directory (/tmp/xmrig, pid 12)"],
  "ts_iso":"2026-11-02T16:03:22+0100"}
 ```
 
-W `[alerts]` możesz ustawić `hook = /ścieżka/skrypt` — przy każdym ALERT dostaje
-on JSON zdarzenia na stdin, np. do wysyłki na Telegram/serwer logów:
+In `[alerts]` you can set `hook = /path/to/script` — on every ALERT it receives the
+event JSON on stdin, e.g. to forward it to Telegram or a log server:
 
 ```bash
 #!/usr/bin/env bash
 read -r event
-echo "$event" | jq -r '.reasons[]' | curl -s -d "text=SSGuard: $event" https://twoj-webhook/…
+echo "$event" | jq -r '.reasons[]' | curl -s -d "text=SSGuard: $event" https://your-webhook/…
 ```
 
-Jako root (sudo albo usługa) SSGuard czyta **tylko** `/etc/ssguard/ssguard.conf`,
-a ten plik i hook muszą należeć do roota i nie być zapisywalne przez innych. Inaczej
-każdy, kto może pisać do katalogu, w którym uruchomiłeś `sudo ssguard`, mógłby
-podrzucić `ssguard.conf` z hookiem wykonywanym jako root.
+As root (sudo or the service) SSGuard reads **only** `/etc/ssguard/ssguard.conf`, and
+that file and the hook must be owned by root and not writable by others. Otherwise
+anyone who can write to the directory you ran `sudo ssguard` in could plant an
+`ssguard.conf` with a hook that runs as root.
 
 ## FAQ
 
-**Czemu sudo?** `ss -p` pokazuje procesy tylko własnego użytkownika. Z sudo widzisz
-procesy wszystkich — bez tego intruz z konta innego usera wyglądałby na `(?)`.
+**Why sudo?** `ss -p` only shows your own user's processes. With sudo you see everyone's
+— without it an intruder on another account would just show up as `(?)`.
 
-**Powiadomienia z usługi systemd?** Usługa działa jako root, ale powiadomienie
-wysyła jako zalogowany użytkownik na jego sesję (DBus z `/run/user/<uid>/bus`),
-więc dymki pojawiają się na pulpicie. Pokazywane są od `notify_threshold` pkt.
+**Notifications from the systemd service?** The service runs as root but sends each
+notification as the logged-in user, to their session (DBus at `/run/user/<uid>/bus`),
+so the pop-ups appear on your desktop. They're shown from `notify_threshold` points up.
 
-**KRYTYCZNY po aktualizacji systemu?** Już nie: binarka podmieniona przez menedżer
-pakietów to tylko informacja („uruchom program ponownie”). Alarm zostaje, gdy pliku
-naprawdę nie ma na dysku albo proces działa z `memfd:`.
+**CRITICAL after a system upgrade?** Not any more: a binary replaced by the package
+manager is just information ("restart the program"). The alert stays when the file is
+really gone from disk or the process runs from `memfd:`.
 
-**Fałszywe alarmy?** Najpierw tryb nauki (`--learn`). Poza tym podnieś `alert_threshold`, dopisz swoje usługi/procesy do
-whitelisty (`--whitelist-port 22` lub plik konfiguracyjny). Zaufany proces, który
-nagle działa z `/tmp`, **nadal** alarmuje — tak ma być.
+**False positives?** Start with learning mode (`--learn`). Beyond that, raise
+`alert_threshold` or add your services/processes to the whitelist
+(`--whitelist-port 22` or the config file). A trusted process that suddenly runs from
+`/tmp` **still** alerts — that's intended.
 
-**Ile zasobów zużywa?** Jedno wywołanie `ss` na interwał (≈ kilka ms) — poniżej 1% CPU.
+**How many resources does it use?** One `ss` call per interval (≈ a few ms) — under 1% CPU.
 
-**Nie mam opcji `--json` w ss?** To nie problem — SSGuard parsuje zwykłe wyjście
-tekstowe i działa z każdą wersją iproute2.
+**My `ss` has no `--json` option?** No problem — SSGuard parses the plain-text output
+and works with every iproute2 version.
 
-## Struktura projektu
+## Project layout
 
 ```
-ssguard/         moduły: snapshot (parsowanie ss), classify (reguły), watcher (pętla,
-                 state.json), baseline (tryb nauki), events, alerts (notify/log/hook),
+ssguard/         modules: snapshot (parsing ss), classify (rules), watcher (loop,
+                 state.json), baseline (learning mode), events, alerts (notify/log/hook),
                  ui (live/stream), cli, config
-bin/ssguard      launcher (repo + instalacja systemowa)
-config/          przykładowa konfiguracja
-packaging/       jednostka systemd
-tests/           testy jednostkowe (python3 -m unittest discover -s tests)
-install.sh       instalacja: system / --user / --service / --uninstall
+bin/ssguard      launcher (repository + system install)
+config/          example configuration
+packaging/       systemd unit
+tests/           unit tests (python3 -m unittest discover -s tests)
+install.sh       installer: system / --user / --service / --uninstall
 Makefile         make install | user-install | service | test | clean
 ```
 
-## Licencja
+## License
 
-MIT — szczegóły w [LICENSE](LICENSE).
+MIT — see [LICENSE](LICENSE).

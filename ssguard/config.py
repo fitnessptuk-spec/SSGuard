@@ -1,13 +1,13 @@
-"""Wczytywanie konfiguracji SSGuard (format INI).
+"""Loading the SSGuard configuration (INI format).
 
-Kolejność szukania:
-  * zwykły użytkownik: --config > ./ssguard.conf >
+Search order:
+  * regular user: --config > ./ssguard.conf >
     $XDG_CONFIG_HOME/ssguard/ssguard.conf > /etc/ssguard/ssguard.conf
   * root: --config > /etc/ssguard/ssguard.conf
 
-Jako root plik konfiguracyjny (i hook) musi należeć do roota i nie może być
-zapisywalny przez grupę/innych – inaczej każdy, kto może pisać do katalogu,
-w którym uruchomiono `sudo ssguard`, mógłby podrzucić hook wykonywany jako root.
+As root the config file (and the hook) must be owned by root and must not be
+writable by group/others – otherwise anyone who can write to the directory
+`sudo ssguard` was started in could plant a hook that runs as root.
 """
 from __future__ import annotations
 
@@ -58,7 +58,7 @@ class Config:
     baseline_file: str = field(default_factory=default_baseline_file)
     use_baseline: bool = True
     learn: bool = False
-    baseline: set = field(default_factory=set)   # wypełniane w trakcie działania
+    baseline: set = field(default_factory=set)   # filled in at runtime
     hook: str = ""
 
 
@@ -78,7 +78,7 @@ def _candidates(explicit):
         return [Path(explicit).expanduser()]
     system = Path("/etc/ssguard/ssguard.conf")
     if _is_root():
-        # bez ./ssguard.conf i bez $XDG_CONFIG_HOME – oba może kontrolować zwykły user
+        # no ./ssguard.conf and no $XDG_CONFIG_HOME – a regular user can control both
         return [system]
     xdg = os.environ.get("XDG_CONFIG_HOME")
     return [
@@ -90,25 +90,25 @@ def _candidates(explicit):
 
 
 def unsafe_for_root(path: Path) -> str | None:
-    """Zwraca powód, dla którego plik NIE nadaje się do użycia przez roota (albo None).
+    """Return why a file is NOT safe for root to use (or None if it is).
 
-    Sprawdza sam plik i wszystkie katalogi nad nim: właściciel root, brak zapisu
-    dla grupy/innych (katalog z bitem sticky, np. /tmp, też odpada – plik w nim
-    i tak musiałby należeć do roota, ale nie ufamy temu).
+    Checks the file and every directory above it: owned by root and not
+    writable by group/others (a sticky directory such as /tmp fails too –
+    a file in it would still have to be root's, but we don't rely on that).
     """
     try:
         p = Path(path).resolve(strict=True)
     except (OSError, RuntimeError):
-        return "plik nie istnieje"
+        return "file does not exist"
     for node in [p, *p.parents]:
         try:
             st = node.stat()
         except OSError as e:
-            return f"nie mogę sprawdzić {node}: {e}"
+            return f"cannot check {node}: {e}"
         if st.st_uid != 0:
-            return f"{node} nie należy do roota"
+            return f"{node} is not owned by root"
         if st.st_mode & (stat.S_IWGRP | stat.S_IWOTH):
-            return f"{node} jest zapisywalny przez grupę/innych"
+            return f"{node} is writable by group/others"
     return None
 
 
@@ -125,19 +125,19 @@ def load_config(explicit=None) -> Config:
         if _is_root():
             why = unsafe_for_root(cand)
             if why:
-                print(f"[!] SSGuard: ignoruję konfigurację {cand} – {why} "
-                      f"(jako root czytam tylko pliki roota bez zapisu dla innych)",
+                print(f"[!] SSGuard: ignoring config {cand} – {why} "
+                      f"(as root only root-owned files not writable by others are read)",
                       file=sys.stderr)
                 continue
         try:
             cp.read(cand, encoding="utf-8")
         except (OSError, configparser.Error) as e:
-            print(f"[!] SSGuard: błąd w konfiguracji {cand}: {e}", file=sys.stderr)
+            print(f"[!] SSGuard: error in config {cand}: {e}", file=sys.stderr)
             continue
         used = cand
         break
     if used:
-        print(f"[i] SSGuard: konfiguracja z {used}", file=sys.stderr)
+        print(f"[i] SSGuard: config from {used}", file=sys.stderr)
 
     def sec(name):
         return cp[name] if cp.has_section(name) else {}
@@ -159,7 +159,7 @@ def load_config(explicit=None) -> Config:
         try:
             cfg.whitelist_cidrs.append(ipaddress.ip_network(c, strict=False))
         except ValueError:
-            print(f"[!] SSGuard: pomijam złą sieć w konfiguracji: {c}", file=sys.stderr)
+            print(f"[!] SSGuard: skipping invalid network in config: {c}", file=sys.stderr)
     cfg.whitelist_processes = {x.lower() for x in _split(wl.get("processes", ""))}
 
     r = sec("rules")

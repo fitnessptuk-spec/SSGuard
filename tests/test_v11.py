@@ -1,4 +1,4 @@
-"""Testy poprawek SSGuard 1.1: python3 -m unittest discover -s tests"""
+"""Tests for the SSGuard 1.1 fixes: python3 -m unittest discover -s tests"""
 import io
 import json
 import os
@@ -39,7 +39,7 @@ def _ev(score=5, level="WARN", process="evil(1)", reasons=("x",)):
                  process=process, reasons=list(reasons))
 
 
-# ───────────────────────── 1. bezpieczeństwo konfiguracji ─────────────────────────
+# ───────────────────────── 1. config security ─────────────────────────
 class RootConfigTests(unittest.TestCase):
     def test_root_ignores_cwd_and_xdg(self):
         with mock.patch.object(os, "geteuid", return_value=0):
@@ -53,13 +53,13 @@ class RootConfigTests(unittest.TestCase):
 
     def test_user_owned_file_unsafe_for_root(self):
         if os.geteuid() == 0:
-            self.skipTest("test zakłada uruchomienie bez roota")
+            self.skipTest("this test expects to run without root")
         with tempfile.NamedTemporaryFile() as f:
-            self.assertIn("nie należy do roota", unsafe_for_root(Path(f.name)))
+            self.assertIn("is not owned by root", unsafe_for_root(Path(f.name)))
 
     def test_root_rejects_user_owned_explicit_config(self):
         if os.geteuid() == 0:
-            self.skipTest("test zakłada uruchomienie bez roota")
+            self.skipTest("this test expects to run without root")
         with tempfile.TemporaryDirectory() as d:
             p = Path(d) / "evil.conf"
             p.write_text("[alerts]\nhook = /tmp/evil\n", encoding="utf-8")
@@ -67,7 +67,7 @@ class RootConfigTests(unittest.TestCase):
             with mock.patch.object(os, "geteuid", return_value=0), redirect_stderr(err):
                 cfg = config.load_config(p)
             self.assertEqual(cfg.hook, "")
-            self.assertIn("ignoruję konfigurację", err.getvalue())
+            self.assertIn("ignoring config", err.getvalue())
 
     def test_root_defaults_go_to_system_dirs(self):
         with mock.patch.object(os, "geteuid", return_value=0):
@@ -78,7 +78,7 @@ class RootConfigTests(unittest.TestCase):
 
     def test_root_refuses_user_owned_hook(self):
         if os.geteuid() == 0:
-            self.skipTest("test zakłada uruchomienie bez roota")
+            self.skipTest("this test expects to run without root")
         with tempfile.TemporaryDirectory() as d:
             hook = Path(d) / "hook.sh"
             hook.write_text("#!/bin/sh\n", encoding="utf-8")
@@ -91,7 +91,7 @@ class RootConfigTests(unittest.TestCase):
             popen.assert_not_called()
 
 
-# ───────────────────────── 2–3. powiadomienia ─────────────────────────
+# ───────────────────────── 2–3. notifications ─────────────────────────
 class NotifyTests(unittest.TestCase):
     def test_threshold_respected(self):
         al = Alerter(_cfg(notify_threshold=4))
@@ -101,8 +101,8 @@ class NotifyTests(unittest.TestCase):
     def test_cooldown(self):
         al = Alerter(_cfg(notify_threshold=1))
         self.assertTrue(al._should_notify(_ev()))
-        al._last_global = 0.0  # pomiń globalny odstęp 3 s
-        self.assertFalse(al._should_notify(_ev()))   # ten sam klucz w cooldownie
+        al._last_global = 0.0  # skip the global 3 s gap
+        self.assertFalse(al._should_notify(_ev()))   # same key still in cooldown
 
     def test_markup_escaped_and_option_terminator(self):
         al = Alerter(_cfg(notify_threshold=1))
@@ -125,7 +125,7 @@ class NotifyTests(unittest.TestCase):
         self.assertTrue(sessions[0][2].startswith("unix:path=/run/user/"))
 
 
-# ───────────────────────── log: rotacja i --no-log ─────────────────────────
+# ───────────────────────── log: rotation and --no-log ─────────────────────────
 class LogTests(unittest.TestCase):
     def test_rotation_keeps_n_files(self):
         with tempfile.TemporaryDirectory() as d:
@@ -145,22 +145,22 @@ class LogTests(unittest.TestCase):
         self.assertEqual(w.alerter.log_file, "")
 
 
-# ───────────────────────── 4–5. reguły procesowe ─────────────────────────
+# ───────────────────────── 4–5. process rules ─────────────────────────
 class ProcessRuleTests(unittest.TestCase):
     def test_deleted_but_replaced_by_update_is_not_critical(self):
         with tempfile.TemporaryDirectory() as d:
             exe = Path(d) / "firefox"
-            exe.write_text("nowa wersja", encoding="utf-8")
+            exe.write_text("new version", encoding="utf-8")
             p = Process(pid=10, name="firefox", exe=str(exe), exe_deleted=True)
             with mock.patch.object(classify, "SYSTEM_PREFIXES", (d + "/",)), \
-                    mock.patch.object(classify, "TEMP_DIRS", ("/__brak__",)):
+                    mock.patch.object(classify, "TEMP_DIRS", ("/__none__",)):
                 a = assess(_sock(procs=[p]), "out", _cfg())
         self.assertEqual(a.proc_score, 0)
-        self.assertIn("po-aktualizacji", a.tags)
+        self.assertIn("updated", a.tags)
         self.assertEqual(a.level, "INFO")
 
     def test_deleted_and_gone_is_still_flagged(self):
-        p = Process(pid=11, name="evil", exe="/usr/bin/__ssguard_nie_istnieje__", exe_deleted=True)
+        p = Process(pid=11, name="evil", exe="/usr/bin/__ssguard_missing__", exe_deleted=True)
         a = assess(_sock(raddr="192.168.1.5", procs=[p]), "out", _cfg())
         self.assertEqual(a.score, 5)
 
@@ -207,10 +207,10 @@ class WhitelistSpoofTests(unittest.TestCase):
         p = Process(pid=7, name="firefox", exe="/home/x/evil")
         a = assess(_sock(rport=4444, procs=[p]), "out", self.cfg)
         self.assertFalse(a.whitelisted)
-        self.assertEqual(a.score, 5)   # publiczny(2) + port 4444(3)
+        self.assertEqual(a.score, 5)   # public(2) + port 4444(3)
 
 
-# ───────────────────────── 6. nowy nasłuch a sortowanie ─────────────────────────
+# ───────────────────────── 6. new listener and sorting ─────────────────────────
 class ListenerSortTests(unittest.TestCase):
     def test_new_listener_bonus_updates_row_and_order(self):
         cfg = _cfg()
@@ -220,17 +220,17 @@ class ListenerSortTests(unittest.TestCase):
             "tcp LISTEN 0 128 0.0.0.0:9999 0.0.0.0:* users:((\"srv\",pid=6,fd=3))\n"
         )
         rows, cm, lm, _, _ = build_view(parse_ss_output(text, enrich=False), cfg)
-        w.prev_conns = cm   # połączenie już znane, nowy jest tylko nasłuch
+        w.prev_conns = cm   # the connection is already known, only the listener is new
         w._diff(cm, lm)
         sort_rows(rows)
         top = rows[0]
         self.assertEqual(top["dir"], "listen")
         self.assertEqual(top["score"], 3)
         self.assertEqual(top["level"], "WARN")
-        self.assertIn("nowy nasłuch", top["reasons"])
+        self.assertIn("new listener", top["reasons"])
 
 
-# ───────────────────────── tryb nauki ─────────────────────────
+# ───────────────────────── learning mode ─────────────────────────
 class BaselineTests(unittest.TestCase):
     def test_known_signature_clears_network_part_only(self):
         cfg = _cfg()
@@ -240,7 +240,7 @@ class BaselineTests(unittest.TestCase):
         a = assess(s, "out", cfg)
         self.assertTrue(a.known)
         self.assertEqual(a.score, 0)
-        # ta sama sygnatura, ale binarka z /tmp → czerwona flaga zostaje
+        # same signature, but the binary is in /tmp → the red flag stays
         bad = Process(pid=2, name="curl", exe="/tmp/curl")
         s2 = _sock(rport=4444, procs=[bad])
         cfg.baseline = {signature(s2, "out")}
@@ -282,14 +282,14 @@ class BaselineTests(unittest.TestCase):
     def test_corrupt_baseline_is_ignored(self):
         with tempfile.TemporaryDirectory() as d:
             p = Path(d) / "b.json"
-            p.write_text("{nie json", encoding="utf-8")
+            p.write_text("{not json", encoding="utf-8")
             b = Baseline(str(p))
             with redirect_stderr(io.StringIO()):
                 b.load()
             self.assertEqual(b.sigs, set())
 
 
-# ───────────────────────── plik stanu dla widżetów ─────────────────────────
+# ───────────────────────── state file for widgets ─────────────────────────
 class StateFileTests(unittest.TestCase):
     def test_state_written_atomically_and_readable(self):
         with tempfile.TemporaryDirectory() as d:
@@ -301,7 +301,7 @@ class StateFileTests(unittest.TestCase):
             w._write_state(rows)
             data = json.loads(path.read_text(encoding="utf-8"))
             self.assertEqual(data["schema"], 1)
-            self.assertEqual(data["worst_level"], "WARN")   # publiczny(2) + port 4444(3)
+            self.assertEqual(data["worst_level"], "WARN")   # public(2) + port 4444(3)
             self.assertEqual(data["stats"]["conns"], 1)
             self.assertNotIn("assess", data["rows"][0])
             self.assertEqual(stat.S_IMODE(path.stat().st_mode), 0o644)

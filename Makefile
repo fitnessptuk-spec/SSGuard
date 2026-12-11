@@ -1,18 +1,18 @@
 .PHONY: install user-install service test clean
 
-# instalacja systemowa (pyta o sudo)
+# system-wide install (asks for sudo)
 install:
 	sudo ./install.sh
 
-# instalacja użytkownika (~/.local), bez uprawnień roota
+# per-user install (~/.local), no root needed
 user-install:
 	./install.sh --user
 
-# instalacja systemowa + usługa systemd
+# system-wide install + systemd service
 service:
 	sudo ./install.sh --service
 
-# testy jednostkowe
+# unit tests
 test:
 	python3 -m unittest discover -s tests -v
 

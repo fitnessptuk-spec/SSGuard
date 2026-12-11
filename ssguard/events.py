@@ -1,11 +1,11 @@
-"""Struktura zdarzeń emitowanych przez SSGuard.
+"""Events emitted by SSGuard.
 
-Rodzaje zdarzeń:
-  NEW            – nowe połączenie (info lub alarm, gdy wynik >= próg)
-  CLOSED         – zamknięcie śledzonego połączenia
-  NEW_LISTEN     – nowy nasłuch na porcie
-  LISTEN_CLOSED  – zniknięcie nasłuchu
-  ALERT          – zdarzenie o wyniku >= alert_threshold (powiadomienia/hook)
+Event kinds:
+  NEW            – a new connection (info, or an alert when score >= threshold)
+  CLOSED         – a tracked connection went away
+  NEW_LISTEN     – a new listening port
+  LISTEN_CLOSED  – a listener went away
+  ALERT          – an event scoring >= alert_threshold (notifications/hook)
 """
 from __future__ import annotations
 

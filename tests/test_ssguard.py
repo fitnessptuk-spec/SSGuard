@@ -1,4 +1,4 @@
-"""Testy jednostkowe SSGuard: python3 -m unittest discover -s tests"""
+"""SSGuard unit tests: python3 -m unittest discover -s tests"""
 import tempfile
 import time
 import unittest
@@ -77,7 +77,7 @@ class AssessTests(unittest.TestCase):
         cfg = Config()
         s = _sock(lport=22, raddr="45.148.10.12", rport=4444)
         a = assess(s, "in", cfg)
-        self.assertEqual(a.score, 7)   # publiczny(2) + przychodzące(2) + port 4444(3)
+        self.assertEqual(a.score, 7)   # public(2) + inbound(2) + port 4444(3)
         self.assertEqual(a.level, "CRITICAL")
         self.assertFalse(a.whitelisted)
 
@@ -96,7 +96,7 @@ class AssessTests(unittest.TestCase):
         s = _sock(lport=22, raddr="45.148.10.12", rport=4444, procs=[evil])
         a = assess(s, "in", cfg)
         self.assertTrue(a.whitelisted)
-        self.assertEqual(a.score, 8)   # usunięte? nie: /tmp(4) + nc(4)
+        self.assertEqual(a.score, 8)   # not deleted: /tmp(4) + nc(4)
         self.assertEqual(a.level, "CRITICAL")
 
     def test_deleted_binary(self):
@@ -104,7 +104,7 @@ class AssessTests(unittest.TestCase):
         p = Process(pid=101, name="evil", exe="/usr/bin/evil", exe_deleted=True)
         a = assess(_sock(procs=[p]), "out", cfg)
         self.assertEqual(a.score, 5)
-        self.assertIn("usunięta z dysku", a.reasons[0])
+        self.assertIn("deleted from disk", a.reasons[0])
 
     def test_temp_dir_process(self):
         cfg = Config()
@@ -121,7 +121,7 @@ class AssessTests(unittest.TestCase):
     def test_suspect_remote_port_outbound(self):
         cfg = Config()
         a = assess(_sock(raddr="185.220.101.5", rport=31337), "out", cfg)
-        self.assertEqual(a.score, 5)   # publiczny(2) + port 31337(3)
+        self.assertEqual(a.score, 5)   # public(2) + port 31337(3)
         self.assertEqual(a.level, "WARN")
 
     def test_plain_outbound_https_is_info(self):
@@ -141,15 +141,15 @@ class BuildViewTests(unittest.TestCase):
         cfg = Config()
         socks = parse_ss_output(SAMPLE_TEXT, enrich=False)
         rows, cm, lm, keys, ports = build_view(socks, cfg)
-        self.assertEqual(len(cm), 3)        # 3 × ESTAB (TIME-WAIT odfiltrowane)
-        self.assertEqual(len(lm), 4)        # nasłuchy: udp5353, tcp9999, tcp22, udp53
+        self.assertEqual(len(cm), 3)        # 3 × ESTAB (TIME-WAIT filtered out)
+        self.assertEqual(len(lm), 4)        # listeners: udp5353, tcp9999, tcp22, udp53
         self.assertIn(9999, ports)
-        # najpierw najgroźniejsze
+        # most dangerous first
         self.assertEqual(rows[0]["level"], "CRITICAL")
 
 
 def _cfg():
-    """Konfiguracja testowa – bez plików w katalogu domowym."""
+    """Test config – no files in the home directory."""
     return Config(baseline_file="", state_file="", log_file="")
 
 
@@ -162,10 +162,10 @@ class DiffTests(unittest.TestCase):
         _, cm, lm, _, _ = build_view(socks, cfg)
         evs = w._diff(cm, lm)
         self.assertEqual(len(evs), 1)
-        self.assertEqual(evs[0].kind, "ALERT")      # nowy nasłuch 0.0.0.0 = 3 pkt
-        self.assertIn("nowy nasłuch", evs[0].reasons[0])
+        self.assertEqual(evs[0].kind, "ALERT")      # new listener on 0.0.0.0 = 3 pts
+        self.assertIn("new listener", evs[0].reasons[0])
         w.prev_conns, w.prev_listens = cm, lm
-        self.assertEqual(w._diff(cm, lm), [])       # brak powtórki
+        self.assertEqual(w._diff(cm, lm), [])       # no repeat
 
     def test_new_connection_closed(self):
         cfg = _cfg()
@@ -175,7 +175,7 @@ class DiffTests(unittest.TestCase):
             enrich=False)
         _, cm, lm, _, _ = build_view(socks, cfg)
         evs = w._diff(cm, lm)
-        self.assertEqual([e.kind for e in evs], ["NEW"])   # 2 pkt < próg 3
+        self.assertEqual([e.kind for e in evs], ["NEW"])   # 2 pts < threshold 3
         w.prev_conns, w.prev_listens = cm, lm
         evs2 = w._diff({}, {})
         self.assertEqual([e.kind for e in evs2], ["CLOSED"])

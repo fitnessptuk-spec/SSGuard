@@ -1,4 +1,4 @@
-"""Interfejs wiersza poleceń SSGuard."""
+"""SSGuard command-line interface."""
 from __future__ import annotations
 
 import argparse
@@ -16,57 +16,57 @@ from .ui import UI
 from .watcher import Watcher, build_view, public_row
 
 EXAMPLES = """\
-przykłady:
-  sudo ssguard                          pełny monitoring (procesy wszystkich użytkowników)
-  ssguard -i 1                          odświeżanie co 1 s
-  ssguard --once                        pojedynczy zrzut (jak ss -tunap, ale czytelniej)
-  ssguard --json                        jeden zrzut w formacie JSON (do skryptów)
-  ssguard --mode stream                 zdarzenia linia po linii (dla journal/systemd)
-  sudo ssguard -t 1 --paranoid          czuły tryb: alarmuj także ruch z LAN-u
-  sudo ssguard --whitelist-port 22,2049 port 22 i 2049 bez alarmów przychodzących
-  sudo ssguard --learn                  tryb nauki: zapamiętaj normalny ruch (np. przez dobę)
+examples:
+  sudo ssguard                          full monitoring (processes of all users)
+  ssguard -i 1                          refresh every second
+  ssguard --once                        a single snapshot (like ss -tunap, but readable)
+  ssguard --json                        a single snapshot as JSON (for scripts)
+  ssguard --mode stream                 events line by line (for journald/systemd)
+  sudo ssguard -t 1 --paranoid          sensitive mode: also alert on LAN traffic
+  sudo ssguard --whitelist-port 22,2049 no inbound alerts for ports 22 and 2049
+  sudo ssguard --learn                  learning mode: record normal traffic (e.g. for a day)
 """
 
 
 def build_parser() -> argparse.ArgumentParser:
     p = argparse.ArgumentParser(
         prog="ssguard",
-        description=("SSGuard – żywy monitor połączeń sieciowych (ss -tunap w czasie "
-                     "rzeczywistym) z wykrywaniem intruzów."),
+        description=("SSGuard – a live network connection monitor (ss -tunap in real "
+                     "time) with intrusion detection."),
         epilog=EXAMPLES,
         formatter_class=argparse.RawDescriptionHelpFormatter,
     )
     p.add_argument("--version", action="version", version=f"SSGuard {__version__}")
     p.add_argument("-i", "--interval", type=float,
-                   help="odstęp odpytywania w sekundach (domyślnie 2)")
+                   help="polling interval in seconds (default 2)")
     p.add_argument("-m", "--mode", choices=["live", "stream"],
-                   help="tryb wyświetlania (domyślnie live; stream gdy brak terminala)")
+                   help="display mode (default live; stream when there is no terminal)")
     p.add_argument("--once", action="store_true",
-                   help="pojedynczy zrzut tabeli i wyjście")
+                   help="print a single snapshot and exit")
     p.add_argument("--json", action="store_true",
-                   help="pojedynczy zrzut jako JSON i wyjście")
-    p.add_argument("-c", "--config", help="ścieżka pliku konfiguracyjnego INI")
+                   help="print a single snapshot as JSON and exit")
+    p.add_argument("-c", "--config", help="path to an INI config file")
     p.add_argument("-t", "--alert-threshold", type=int,
-                   help="minimalny wynik zagrożenia dla ALERT (domyślnie 3)")
+                   help="minimum threat score for an ALERT (default 3)")
     p.add_argument("--paranoid", action="store_true",
-                   help="alarmuj także ruch z sieci lokalnych (LAN)")
-    p.add_argument("--whitelist-port", action="append", metavar="PORTY",
-                   help="lokalne porty bez alarmów, np. 22,2049")
-    p.add_argument("--whitelist-process", action="append", metavar="NAZWY",
-                   help="zaufane procesy, np. firefox,sshd")
-    p.add_argument("--whitelist-cidr", action="append", metavar="SIECI",
-                   help="zaufane sieci zdalne, np. 192.168.0.0/16")
+                   help="also alert on traffic from local networks (LAN)")
+    p.add_argument("--whitelist-port", action="append", metavar="PORTS",
+                   help="local ports without alerts, e.g. 22,2049")
+    p.add_argument("--whitelist-process", action="append", metavar="NAMES",
+                   help="trusted processes, e.g. firefox,sshd")
+    p.add_argument("--whitelist-cidr", action="append", metavar="NETWORKS",
+                   help="trusted remote networks, e.g. 192.168.0.0/16")
     p.add_argument("--learn", action="store_true",
-                   help="tryb nauki: dopisuj normalny ruch do bazy wiedzy")
+                   help="learning mode: add normal traffic to the baseline")
     p.add_argument("--no-baseline", action="store_true",
-                   help="ignoruj bazę wiedzy (oceniaj wszystko od zera)")
-    p.add_argument("--baseline-file", help="plik bazy wiedzy (nadpisuje konfigurację)")
-    p.add_argument("--state-file", help="plik stanu JSON dla widżetów (nadpisuje konfigurację)")
-    p.add_argument("--no-state", action="store_true", help="nie zapisuj pliku stanu")
-    p.add_argument("--log-file", help="plik loga JSONL (nadpisuje konfigurację)")
-    p.add_argument("--no-log", action="store_true", help="wyłącz logowanie do pliku")
-    p.add_argument("--no-notify", action="store_true", help="wyłącz powiadomienia desktopowe")
-    p.add_argument("--no-color", action="store_true", help="wyłącz kolory ANSI")
+                   help="ignore the baseline (score everything from scratch)")
+    p.add_argument("--baseline-file", help="baseline file (overrides the config)")
+    p.add_argument("--state-file", help="JSON state file for widgets (overrides the config)")
+    p.add_argument("--no-state", action="store_true", help="do not write the state file")
+    p.add_argument("--log-file", help="JSONL log file (overrides the config)")
+    p.add_argument("--no-log", action="store_true", help="disable logging to a file")
+    p.add_argument("--no-notify", action="store_true", help="disable desktop notifications")
+    p.add_argument("--no-color", action="store_true", help="disable ANSI colours")
     return p
 
 
@@ -97,7 +97,7 @@ def _apply_overrides(cfg, args) -> None:
             try:
                 cfg.whitelist_cidrs.append(ipaddress.ip_network(c, strict=False))
             except ValueError:
-                print(f"[!] SSGuard: pomijam złą sieć CIDR: {c}", file=sys.stderr)
+                print(f"[!] SSGuard: skipping invalid CIDR network: {c}", file=sys.stderr)
 
 
 def cmd_snapshot(cfg, color: bool, as_json: bool) -> int:

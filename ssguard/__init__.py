@@ -1,9 +1,9 @@
-"""SSGuard – żywy monitor połączeń sieciowych (odpowiednik `ss -tunap` w czasie rzeczywistym).
+"""SSGuard – a live network connection monitor (`ss -tunap` in real time).
 
-Co N sekund zrzuca tablicę gniazd (tcp/udp), wykrywa NOWE połączenia i nasłuchy,
-ocenia ryzyko regułami (zdalny adres publiczny, podejrzane porty, procesy
-z katalogów tymczasowych, usunięte binarki) i alarmuje: kolorowy terminal,
-powiadomienia desktopowe, log JSONL oraz opcjonalny zewnętrzny hook.
+Every N seconds it snapshots the TCP/UDP socket table, detects NEW connections
+and listeners, scores the risk with rules (public remote address, suspicious
+ports, processes running from temp directories, deleted binaries) and alerts:
+coloured terminal, desktop notifications, a JSONL log and an optional hook.
 """
 
 __version__ = "1.1.0"

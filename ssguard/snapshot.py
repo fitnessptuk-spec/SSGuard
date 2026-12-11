@@ -1,7 +1,7 @@
-"""Pobieranie i parsowanie zrzutu gniazd z `ss -tunap`.
+"""Fetching and parsing a socket snapshot from `ss -tunap`.
 
-Parser działa na wyjściu tekstowym `ss`, dzięki czemu obsługuje każdą wersję
-pakietu iproute2 (wiele buildów nie ma opcji --json).
+The parser works on the plain-text output of `ss`, so it supports every
+iproute2 version (many builds lack the --json option).
 """
 from __future__ import annotations
 
@@ -12,12 +12,12 @@ import subprocess
 from dataclasses import dataclass, field
 from functools import lru_cache
 
-# users:(("nazwa",pid=123,fd=4)) – wiele procesów po przecinku
+# users:(("name",pid=123,fd=4)) – several processes separated by commas
 _PROC_RE = re.compile(r'\("((?:[^"\\]|\\.)*)",pid=(\d+),fd=\d+')
 
 
 class SsError(RuntimeError):
-    """Błąd uruchomienia/parsowania wyjścia `ss`."""
+    """Failed to run `ss` or parse its output."""
 
 
 @dataclass
@@ -44,12 +44,12 @@ class Socket:
 
     @property
     def key(self):
-        """Tożsamość połączenia (klucz do różnicowania zrzutów)."""
+        """Connection identity (key used to diff snapshots)."""
         return (self.proto, self.laddr, self.lport, self.raddr, self.rport)
 
     @property
     def is_listener(self) -> bool:
-        """Nasłuch/bindowanie: TCP LISTEN oraz UDP UNCONN (peer bez portu)."""
+        """Listening/bound: TCP LISTEN and UDP UNCONN (peer without a port)."""
         return self.rport == 0 or self.state in ("LISTEN", "UNCONN")
 
 
@@ -73,7 +73,7 @@ def _parse_endpoint(tok: str):
 
 
 def _extract_processes(rest: str):
-    """Wyciąga ('nazwa', pid) z kolumny Process wyjścia ss."""
+    """Extract ('name', pid) pairs from the Process column of ss output."""
     found = []
     seen = set()
     for m in _PROC_RE.finditer(rest or ""):
@@ -86,7 +86,7 @@ def _extract_processes(rest: str):
 
 
 def enrich_process(pid: int, name: str) -> Process:
-    """Dopełnia dane procesu z /proc (exe, cwd, uid) – działa tylko dla własnych procesów."""
+    """Fill in process details from /proc (exe, cwd, uid) – without root only for your own processes."""
     p = Process(pid=pid, name=name)
     try:
         exe = os.readlink(f"/proc/{pid}/exe")
@@ -118,7 +118,7 @@ def _user_name(uid: int) -> str:
 
 
 def parse_ss_output(text: str, enrich: bool = True) -> list:
-    """Parsuje wyjście `ss -Htunap` do listy obiektów Socket."""
+    """Parse `ss -Htunap` output into a list of Socket objects."""
     sockets = []
     for line in (text or "").splitlines():
         line = line.strip()
@@ -130,7 +130,7 @@ def parse_ss_output(text: str, enrich: bool = True) -> list:
         netid, state, _rq, _sq, local_tok, peer_tok = parts[:6]
         rest = parts[6] if len(parts) > 6 else ""
 
-        # starsze wersje ss mogły nie drukować kolumny State dla udp
+        # older ss versions may not print the State column for udp
         if state.isdigit():
             state, local_tok, peer_tok = "UNKNOWN", peer_tok, parts[6] if len(parts) > 6 else "*:*"
             rest = ""
@@ -159,17 +159,17 @@ def parse_ss_output(text: str, enrich: bool = True) -> list:
 
 
 def run_snapshot(enrich: bool = True) -> list:
-    """Uruchamia `ss -tunap` i zwraca listę obiektów Socket."""
+    """Run `ss -tunap` and return a list of Socket objects."""
     try:
         proc = subprocess.run(
             ["ss", "-Htunap"],
             capture_output=True, text=True, timeout=15,
         )
     except FileNotFoundError as e:
-        raise SsError("nie znaleziono polecenia 'ss' (pakiet iproute2)") from e
+        raise SsError("command 'ss' not found (package iproute2)") from e
     except subprocess.TimeoutExpired as e:
-        raise SsError("polecenie 'ss' nie odpowiedziało w ciągu 15 s") from e
+        raise SsError("command 'ss' did not respond within 15 s") from e
     if proc.returncode != 0:
         err = (proc.stderr or "").strip().splitlines()
-        raise SsError(f"ss zwrócił kod {proc.returncode}: {err[0][:200] if err else 'nieznany błąd'}")
+        raise SsError(f"ss returned code {proc.returncode}: {err[0][:200] if err else 'unknown error'}")
     return parse_ss_output(proc.stdout, enrich=enrich)

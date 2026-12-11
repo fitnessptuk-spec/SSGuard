@@ -1,4 +1,4 @@
-"""Pętla monitorująca: różnicowanie kolejnych zrzutów ss → zdarzenia → render."""
+"""Monitoring loop: diff consecutive ss snapshots → events → render."""
 from __future__ import annotations
 
 import json
@@ -17,7 +17,7 @@ from .events import Event
 from .snapshot import run_snapshot
 from .ui import UI
 
-# stany pomijane przy śledzeniu połączeń (hałas, chwilowe szczątki po zamknięciu)
+# states ignored when tracking connections (noise, leftovers after close)
 IGNORED_STATES = {"TIME-WAIT", "CLOSE"}
 
 
@@ -51,7 +51,7 @@ def _row(sock, direction: str, a) -> dict:
 
 
 def bump(row, points: int, reason: str) -> None:
-    """Dolicza punkty do wiersza i jego oceny (np. za nowy nasłuch)."""
+    """Add points to a row and its assessment (e.g. for a new listener)."""
     a = row["assess"]
     a.score += points
     a.reasons.insert(0, reason)
@@ -68,15 +68,15 @@ def sort_rows(rows) -> None:
 
 
 def public_row(r) -> dict:
-    """Wiersz bez obiektów wewnętrznych – do JSON (--json, state.json)."""
+    """A row without internal objects – for JSON (--json, state.json)."""
     return {k: v for k, v in r.items() if k != "assess"}
 
 
 def build_view(socks, cfg):
-    """Czyste przekształcenie zrzutu: wiersze tabeli + mapy do różnicowania.
+    """Pure transformation of a snapshot: table rows + maps used for diffing.
 
-    Zwraca (rows, conn_map, listener_map, listen_keys, listen_ports),
-    gdzie conn_map: key -> (Socket, row), listener_map: (laddr, lport) -> (Socket, row).
+    Returns (rows, conn_map, listener_map, listen_keys, listen_ports),
+    where conn_map: key -> (Socket, row), listener_map: (laddr, lport) -> (Socket, row).
     """
     listeners = [s for s in socks if s.is_listener]
     conns = [s for s in socks if not s.is_listener and s.state not in IGNORED_STATES]
@@ -137,11 +137,11 @@ class Watcher:
         )
 
     def _diff(self, conn_map, listener_map) -> list:
-        """Porównuje aktualny zrzut z poprzednim i zwraca listę zdarzeń."""
+        """Compare the current snapshot with the previous one and return events."""
         cfg = self.cfg
         events = []
 
-        # połączenia: nowe / ze wzrostem zagrożenia
+        # connections: new / with an increased threat
         for k, (s, row) in conn_map.items():
             a = row["assess"]
             if k not in self.prev_conns:
@@ -151,23 +151,23 @@ class Watcher:
                 old = self.prev_conns[k][1]["assess"]
                 if a.score > old.score and self._alerting(cfg, a):
                     events.append(self._event(s, row, "ALERT"))
-        # połączenia: zamknięte
+        # connections: closed
         for k, (s, row) in self.prev_conns.items():
             if k not in conn_map:
                 events.append(self._event(s, row, "CLOSED"))
 
-        # nasłuchy: nowe (ważny sygnał – możliwy backdoor)
+        # listeners: new (important signal – possible backdoor)
         for lk, (s, row) in listener_map.items():
             if lk not in self.prev_listens:
                 a = row["assess"]
                 if s.lport not in cfg.whitelist_ports and not a.known:
                     if s.laddr in ("0.0.0.0", "::", "*"):
-                        bump(row, 3, f"nowy nasłuch na dowolnym adresie (port {s.lport})")
+                        bump(row, 3, f"new listener on any address (port {s.lport})")
                     else:
-                        bump(row, 1, f"nowy nasłuch (port {s.lport})")
+                        bump(row, 1, f"new listener (port {s.lport})")
                 kind = "ALERT" if self._alerting(cfg, a) else "NEW_LISTEN"
                 events.append(self._event(s, row, kind))
-        # nasłuchy: zniknięte
+        # listeners: gone
         for lk, (s, row) in self.prev_listens.items():
             if lk not in listener_map:
                 events.append(self._event(s, row, "LISTEN_CLOSED"))
@@ -182,7 +182,7 @@ class Watcher:
         }
 
     def _learn(self, rows) -> None:
-        """Tryb nauki: zapamiętaj sygnatury gniazd bez czerwonych flag procesu."""
+        """Learning mode: record signatures of sockets without process red flags."""
         if not (self.cfg.learn and self.baseline is not None):
             return
         for r in rows:
@@ -192,7 +192,7 @@ class Watcher:
         self.baseline.save_if_due()
 
     def build_state(self, rows) -> dict:
-        """Stan dla innych programów (np. widżetu paska) – tylko dane, bez obiektów."""
+        """State for other programs (e.g. a bar widget) – plain data, no objects."""
         worst = max((r["score"] for r in rows), default=0)
         return {
             "schema": 1,
@@ -226,7 +226,7 @@ class Watcher:
             os.replace(tmp, path)
         except OSError as e:
             self._state_broken = True
-            print(f"[!] SSGuard: nie mogę zapisać stanu {path}: {e}", file=sys.stderr)
+            print(f"[!] SSGuard: cannot write state {path}: {e}", file=sys.stderr)
 
     def _render(self, rows) -> None:
         stats = self._stats(rows)
@@ -241,7 +241,7 @@ class Watcher:
         cfg = self.cfg
 
         def _stop(signum, _frame):
-            raise KeyboardInterrupt   # to samo sprzątanie co Ctrl+C
+            raise KeyboardInterrupt   # same cleanup as Ctrl+C
         for sig in (signal.SIGTERM, signal.SIGHUP):
             signal.signal(sig, _stop)
         try:
@@ -260,13 +260,13 @@ class Watcher:
             sys.stdout.write("\x1b[?1049h\x1b[?25l")
             sys.stdout.flush()
         else:
-            print(f"SSGuard {__version__} ▏ tryb: stream ▏ interwał: {cfg.interval:g}s "
-                  f"▏ log: {self.alerter.log_file or 'wyłączony'}")
+            print(f"SSGuard {__version__} ▏ mode: stream ▏ interval: {cfg.interval:g}s "
+                  f"▏ log: {self.alerter.log_file or 'off'}")
             if not self.is_root:
-                print("ℹ  podpowiedź: uruchom przez sudo, aby widzieć procesy innych użytkowników")
+                print("ℹ  hint: run with sudo to see other users' processes")
             if cfg.learn:
-                print(f"🎓 tryb nauki: zapamiętuję normalny ruch w {self.baseline.path}")
-            print("Obserwuję połączenia… (Ctrl+C kończy)", flush=True)
+                print(f"🎓 learning mode: recording normal traffic in {self.baseline.path}")
+            print("Watching connections… (Ctrl+C to quit)", flush=True)
 
         try:
             while True:
@@ -282,7 +282,7 @@ class Watcher:
 
                 rows, conn_map, listener_map, _, _ = build_view(socks, cfg)
                 events = self._diff(conn_map, listener_map)
-                sort_rows(rows)   # _diff mógł doliczyć punkty (nowy nasłuch)
+                sort_rows(rows)   # _diff may have added points (new listener)
                 self.prev_conns = conn_map
                 self.prev_listens = listener_map
                 self._learn(rows)
@@ -312,6 +312,6 @@ class Watcher:
             self.alerter.close()
             if self.baseline is not None and cfg.learn:
                 self.baseline.save()
-                print(f"\n🎓 baza wiedzy: {len(self.baseline.sigs)} znanych wzorców → {self.baseline.path}")
-            print(f"\nSSGuard zatrzymany ▏ alarmy w tej sesji: {self.session_alerts}")
+                print(f"\n🎓 baseline: {len(self.baseline.sigs)} known patterns → {self.baseline.path}")
+            print(f"\nSSGuard stopped ▏ alerts this session: {self.session_alerts}")
         return 0

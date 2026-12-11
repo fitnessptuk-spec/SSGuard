@@ -1,10 +1,10 @@
-"""Baza wiedzy o „normalnym” ruchu (tryb nauki).
+"""Baseline of "normal" traffic (learning mode).
 
-`ssguard --learn` przez jakiś czas (np. dobę) zapamiętuje sygnatury gniazd
-bez czerwonych flag procesu: „proces | kierunek | protokół | port usługi”.
-Później takie znane zachowanie nie podbija części sieciowej wyniku – zostają
-alarmy o NOWYCH rzeczach. Czerwone flagi procesu (/tmp, memfd, usunięta
-binarka, nc/xmrig…) działają zawsze, także dla znanych sygnatur.
+For a while (e.g. a day) `ssguard --learn` records signatures of sockets
+without process red flags: "process | direction | protocol | service port".
+Afterwards that known behaviour no longer raises the network part of the
+score – what remains are alerts about NEW things. Process red flags (/tmp,
+memfd, deleted binary, nc/xmrig…) always apply, known signatures included.
 """
 from __future__ import annotations
 
@@ -14,8 +14,8 @@ import sys
 import time
 from pathlib import Path
 
-MAX_SIGS = 20000          # twardy limit, żeby plik nie rósł w nieskończoność
-SAVE_EVERY = 30.0         # sekundy między zapisami w trybie nauki
+MAX_SIGS = 20000          # hard cap so the file can't grow forever
+SAVE_EVERY = 30.0         # seconds between saves in learning mode
 
 
 class Baseline:
@@ -33,7 +33,7 @@ class Baseline:
             sigs = data.get("signatures", []) if isinstance(data, dict) else []
             self.sigs = {s for s in sigs if isinstance(s, str) and len(s) < 300}
         except (OSError, ValueError) as e:
-            print(f"[!] SSGuard: nie mogę wczytać bazy wiedzy {self.path}: {e}", file=sys.stderr)
+            print(f"[!] SSGuard: cannot read baseline {self.path}: {e}", file=sys.stderr)
 
     def add(self, sig: str) -> None:
         if sig not in self.sigs and len(self.sigs) < MAX_SIGS:
@@ -59,5 +59,5 @@ class Baseline:
             self._dirty = False
             self._last_save = time.monotonic()
         except OSError as e:
-            self._last_save = time.monotonic()   # nie ponawiaj co cykl
-            print(f"[!] SSGuard: nie mogę zapisać bazy wiedzy {self.path}: {e}", file=sys.stderr)
+            self._last_save = time.monotonic()   # don't retry every cycle
+            print(f"[!] SSGuard: cannot save baseline {self.path}: {e}", file=sys.stderr)

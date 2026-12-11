@@ -1,19 +1,19 @@
-"""Prezentacja: kolorowy widok „live” (odrysowywany) i linie zdarzeń (tryb stream)."""
+"""Presentation: the coloured, redrawn "live" view and event lines (stream mode)."""
 from __future__ import annotations
 
 import shutil
 import time
 
 KIND_LABELS = {
-    "NEW": "NOWE",
-    "CLOSED": "KONIEC",
-    "NEW_LISTEN": "NOWY-NASŁUCH",
-    "LISTEN_CLOSED": "NASŁUCH-KONIEC",
-    "ALERT": "ALARM",
+    "NEW": "NEW",
+    "CLOSED": "CLOSED",
+    "NEW_LISTEN": "NEW-LISTEN",
+    "LISTEN_CLOSED": "LISTEN-CLOSED",
+    "ALERT": "ALERT",
 }
-LEVEL_LABELS = {"CRITICAL": "KRYTYCZNY", "WARN": "OSTRZEŻENIE", "INFO": "INFO"}
+LEVEL_LABELS = {"CRITICAL": "CRITICAL", "WARN": "WARNING", "INFO": "INFO"}
 LEVEL_CODES = {"CRITICAL": "1;31", "WARN": "33", "INFO": "2"}
-DIR_LABELS = {"in": "wejściowe", "out": "wychodzące", "listen": "nasłuch"}
+DIR_LABELS = {"in": "inbound", "out": "outbound", "listen": "listen"}
 
 
 def trunc(s, n) -> str:
@@ -32,7 +32,7 @@ class UI:
         stamp = time.strftime("%H:%M:%S", time.localtime(ev.ts))
         lvl = LEVEL_LABELS.get(ev.level, ev.level)
         line = (
-            f"{stamp} {KIND_LABELS.get(ev.kind, ev.kind):<14} {lvl:<11} {ev.proto:<3} "
+            f"{stamp} {KIND_LABELS.get(ev.kind, ev.kind):<13} {lvl:<8} {ev.proto:<3} "
             f"{ev.laddr}:{ev.lport} → {ev.raddr}:{ev.rport} "
             f"[{DIR_LABELS.get(ev.direction, ev.direction)}] {ev.process}"
         )
@@ -46,9 +46,9 @@ class UI:
         lines = []
         stamp = time.strftime("%a, %d %b %Y %H:%M:%S")
         title = (
-            f"SSGUARD ▏ {stamp} ▏ gniazda: {stats['conns']} "
-            f"▏ nasłuchy: {stats['listeners']} ▏ wejściowe: {stats['inbound']} "
-            f"▏ alarmy w sesji: {stats['alerts']}"
+            f"SSGUARD ▏ {stamp} ▏ sockets: {stats['conns']} "
+            f"▏ listeners: {stats['listeners']} ▏ inbound: {stats['inbound']} "
+            f"▏ alerts this session: {stats['alerts']}"
         )
         lines.append(self.c(title, "1"))
         lines.append("─" * width)
@@ -56,18 +56,18 @@ class UI:
             lines.append(self.c(f"[!] {header_error}", "33"))
         if learning:
             lines.append(self.c(
-                "🎓 tryb nauki – zapamiętuję normalny ruch (≈ = znany wzorzec, ✓ = whitelista)", "36"))
+                "🎓 learning mode – recording normal traffic (≈ = known pattern, ✓ = whitelisted)", "36"))
         if not is_root:
             lines.append(self.c(
-                "ℹ  bez roota widzisz tylko własne procesy – uruchom przez sudo, aby zobaczyć wszystkich",
+                "ℹ  without root you only see your own processes – run with sudo to see everyone's",
                 "2"))
         show_reasons = width >= 110
         if show_reasons:
-            head = (f"{'PRO':<4} {'LOKALNIE':<21} {'ZDALNIE':<21} "
-                    f"{'KIER.':<10} {'PROCES':<22} {'POZIOM':<12} UZASADNIENIE")
+            head = (f"{'PRO':<4} {'LOCAL':<21} {'REMOTE':<21} "
+                    f"{'DIR':<10} {'PROCESS':<22} {'LEVEL':<12} REASONS")
         else:
-            head = (f"{'PRO':<4} {'LOKALNIE':<21} {'ZDALNIE':<21} "
-                    f"{'KIER.':<10} {'PROCES':<22} POZIOM")
+            head = (f"{'PRO':<4} {'LOCAL':<21} {'REMOTE':<21} "
+                    f"{'DIR':<10} {'PROCESS':<22} LEVEL")
         lines.append(self.c(head, "1"))
 
         max_rows = max(5, height - 12)
@@ -84,16 +84,16 @@ class UI:
             lines.append(self.c(base, code))
         hidden = len(rows) - max_rows
         if hidden > 0:
-            lines.append(self.c(f"… i {hidden} więcej (u góry najbardziej podejrzane)", "2"))
+            lines.append(self.c(f"… and {hidden} more (most suspicious on top)", "2"))
 
         lines.append("─" * width)
-        lines.append(self.c("OSTATNIE ZDARZENIA", "1"))
+        lines.append(self.c("RECENT EVENTS", "1"))
         if recent:
             for ev in recent[-5:]:
                 lines.append(" " + self.stream_line(ev))
         else:
-            lines.append(self.c(" (cisza – brak zdarzeń)", "2"))
+            lines.append(self.c(" (quiet – no events)", "2"))
         if footer:
             lines.append("─" * width)
-            lines.append(self.c(f"odświeżanie co {interval:g}s ▏ Ctrl+C = wyjście", "2"))
+            lines.append(self.c(f"refresh every {interval:g}s ▏ Ctrl+C = quit", "2"))
         return "\n".join(lines)

@@ -1,4 +1,4 @@
-"""Kanały alertów: dzwonek terminala, powiadomienia desktopowe, log JSONL, hook."""
+"""Alert channels: terminal bell, desktop notifications, JSONL log, hook."""
 from __future__ import annotations
 
 import html
@@ -14,11 +14,11 @@ from .config import unsafe_for_root
 
 
 def desktop_sessions() -> list:
-    """Sesje, do których wysyłamy powiadomienia: [(uid, gid, adres_dbus)].
+    """Sessions that receive notifications: [(uid, gid, dbus_address)].
 
-    Zwykły użytkownik: własna sesja (środowisko bez zmian).
-    root przez sudo: sesja użytkownika, który wywołał sudo (SUDO_UID).
-    root jako usługa: każdy zalogowany użytkownik z /run/user/<uid>/bus.
+    Regular user: their own session (environment unchanged).
+    root via sudo: the session of the user who ran sudo (SUDO_UID).
+    root as a service: every logged-in user with /run/user/<uid>/bus.
     """
     if os.geteuid() != 0:
         return [(None, None, None)]
@@ -56,7 +56,7 @@ class Alerter:
         self._hook_checked = False
         self._hook_ok = False
 
-    # ---------- log JSONL (z rotacją) ----------
+    # ---------- JSONL log (with rotation) ----------
     def _path(self) -> Path:
         return Path(self.log_file).expanduser()
 
@@ -79,7 +79,7 @@ class Alerter:
                     src.replace(path.with_name(f"{path.name}.{i + 1}"))
             path.replace(path.with_name(f"{path.name}.1"))
         except OSError as e:
-            print(f"[!] SSGuard: rotacja loga nie powiodła się: {e}", file=sys.stderr)
+            print(f"[!] SSGuard: log rotation failed: {e}", file=sys.stderr)
 
     def _log(self, ev) -> None:
         if not self.log_file or self._log_broken:
@@ -97,7 +97,7 @@ class Alerter:
                     self._fh = path.open("a", encoding="utf-8")
             except OSError as e:
                 self._log_broken = True
-                print(f"[!] SSGuard: nie mogę pisać loga {self.log_file}: {e}", file=sys.stderr)
+                print(f"[!] SSGuard: cannot write log {self.log_file}: {e}", file=sys.stderr)
                 return
         try:
             self._fh.write(json.dumps(ev.to_dict(), ensure_ascii=False) + "\n")
@@ -122,12 +122,12 @@ class Alerter:
     def _notify(self, ev) -> None:
         if not self._should_notify(ev):
             return
-        title = "🚨 SSGuard: możliwy intruz!" if ev.level == "CRITICAL" else "⚠️ SSGuard: alert"
+        title = "🚨 SSGuard: possible intruder!" if ev.level == "CRITICAL" else "⚠️ SSGuard: alert"
         body = f"{ev.process}\n{ev.raddr}:{ev.rport} → {ev.laddr}:{ev.lport}"
         if ev.reasons:
             body += "\n" + "\n".join(ev.reasons[:3])
-        # nazwa procesu pochodzi od potencjalnego intruza – demony powiadomień
-        # interpretują znaczniki, więc wszystko escapujemy
+        # the process name comes from a potential intruder – notification daemons
+        # interpret markup, so escape everything
         body = html.escape(body, quote=False)
         urgency = "critical" if ev.level == "CRITICAL" else "normal"
         cmd = ["notify-send", "-a", "SSGuard", "-u", urgency, "-i", "dialog-warning",
@@ -135,7 +135,7 @@ class Alerter:
         for uid, gid, bus in desktop_sessions():
             kwargs = {}
             if uid is not None:
-                # root → powiadomienie wysyła proces z uprawnieniami użytkownika, na jego DBus
+                # root → the notification is sent by a process with the user's identity, on their DBus
                 kwargs = dict(user=uid, group=gid, extra_groups=[],
                               env={"DBUS_SESSION_BUS_ADDRESS": bus,
                                    "XDG_RUNTIME_DIR": f"/run/user/{uid}",
@@ -146,19 +146,19 @@ class Alerter:
             except (FileNotFoundError, PermissionError, OSError):
                 pass
 
-    # ---------- zewnętrzny hook ----------
+    # ---------- external hook ----------
     def _hook_allowed(self) -> bool:
         if self._hook_checked:
             return self._hook_ok
         self._hook_checked = True
         path = Path(self.cfg.hook).expanduser()
         if not path.is_file():
-            print(f"[!] SSGuard: hook {path} nie istnieje – pomijam", file=sys.stderr)
+            print(f"[!] SSGuard: hook {path} does not exist – skipping", file=sys.stderr)
             return False
         if os.geteuid() == 0:
             why = unsafe_for_root(path)
             if why:
-                print(f"[!] SSGuard: hook {path} wyłączony – {why}", file=sys.stderr)
+                print(f"[!] SSGuard: hook {path} disabled – {why}", file=sys.stderr)
                 return False
         self._hook_ok = True
         return True

@@ -1,11 +1,11 @@
 #!/usr/bin/env bash
 # ─────────────────────────────────────────────────────────────────
-#  SSGuard – instalator
+#  SSGuard – installer
 #
-#  ./install.sh              instalacja systemowa (pyta o sudo)
-#  ./install.sh --user       instalacja w ~/.local (bez uprawnień)
-#  ./install.sh --service    + usługa systemd (tylko tryb systemowy)
-#  ./install.sh --uninstall  odinstalowanie (konfiguracja zostaje)
+#  ./install.sh              system-wide install (asks for sudo)
+#  ./install.sh --user       install into ~/.local (no root needed)
+#  ./install.sh --service    + systemd service (system-wide mode only)
+#  ./install.sh --uninstall  uninstall (config and data are kept)
 # ─────────────────────────────────────────────────────────────────
 set -euo pipefail
 
@@ -21,7 +21,7 @@ for arg in "$@"; do
     --service)   SERVICE=1 ;;
     --uninstall) ACTION="uninstall" ;;
     -h|--help)   usage; exit 0 ;;
-    *) echo "Nieznana opcja: $arg"; usage; exit 1 ;;
+    *) echo "Unknown option: $arg"; usage; exit 1 ;;
   esac
 done
 
@@ -50,27 +50,27 @@ install_all() {
   if [ ! -f "$CONF_DIR/ssguard.conf" ]; then
     $SUDO mkdir -p "$CONF_DIR"
     $SUDO install -m 0644 "$REPO/config/ssguard.conf.example" "$CONF_DIR/ssguard.conf"
-    echo "[i] utworzono konfigurację: $CONF_DIR/ssguard.conf (dostosuj whitelistę!)"
+    echo "[i] created config: $CONF_DIR/ssguard.conf (adjust the whitelist!)"
   fi
 
-  echo "[✓] zainstalowano: $BIN/ssguard"
+  echo "[✓] installed: $BIN/ssguard"
   if [ "$SERVICE" = "1" ]; then
     if [ "$MODE" = "user" ]; then
-      echo "[!] --service działa tylko w trybie systemowym – pomijam"
+      echo "[!] --service only works for a system-wide install – skipping"
     else
       install_service
     fi
   fi
   echo
-  echo "Uruchom:  ssguard"
-  echo "Pełny widok (procesy wszystkich użytkowników):  sudo ssguard"
+  echo "Run:  ssguard"
+  echo "Full view (processes of all users):  sudo ssguard"
 }
 
 install_service() {
   $SUDO install -m 0644 "$REPO/packaging/ssguard.service" /etc/systemd/system/ssguard.service
   $SUDO systemctl daemon-reload
   $SUDO systemctl enable --now ssguard.service
-  echo "[✓] usługa systemd uruchomiona – podgląd: journalctl -u ssguard -f"
+  echo "[✓] systemd service started – watch it with: journalctl -u ssguard -f"
 }
 
 uninstall_all() {
@@ -81,7 +81,7 @@ uninstall_all() {
   fi
   $SUDO rm -rf "$LIB"
   $SUDO rm -f "$BIN/ssguard"
-  echo "[✓] odinstalowano (konfiguracja w $CONF_DIR została zachowana)"
+  echo "[✓] uninstalled (config in $CONF_DIR was kept)"
 }
 
 case "$ACTION" in

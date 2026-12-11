@@ -1,11 +1,11 @@
-"""Reguły klasyfikacji: kierunek połączenia i ocena zagrożenia (0-10+ pkt).
+"""Classification rules: connection direction and threat score (0-10+ points).
 
-Wynik składa się z dwóch części:
-  * sieciowej   – co wiemy o adresie/porcie zdalnym i kierunku ruchu,
-  * procesowej  – czerwone flagi procesu (te przechodzą przez whitelistę!).
+The score has two parts:
+  * network  – what we know about the remote address/port and direction,
+  * process  – process red flags (these survive the whitelist!).
 
-Whitelistacja czyści część sieciową, ale NIGDY nie ukrywa czerwonych flag
-procesowych (usunięta binarka / katalog tymczasowy / podejrzane narzędzie).
+Whitelisting clears the network part but NEVER hides process red flags
+(deleted binary / temp directory / suspicious tool).
 """
 from __future__ import annotations
 
@@ -14,33 +14,37 @@ import os
 from dataclasses import dataclass, field
 from pathlib import Path
 
-# Porty zdalne często spotykane u C2/backdoorów: port -> opis
+# Remote ports often used by C2 / backdoors: port -> description
 SUSPECT_REMOTE_PORTS = {
     4444: "metasploit/meterpreter",
-    4443: "alternatywny kanał C2",
-    31337: "klasyczny backdoor (back orifice)",
-    1337: "typowy port backdoor",
-    9001: "backdoor / kanał sterowania",
-    6667: "IRC (częste C2 botnetów)",
-    12345: "netbus / klasyczny backdoor",
-    54321: "backdoor / zdalne sterowanie",
+    4443: "alternate C2 channel",
+    31337: "classic backdoor (back orifice)",
+    1337: "common backdoor port",
+    9001: "backdoor / control channel",
+    6667: "IRC (common botnet C2)",
+    12345: "netbus / classic backdoor",
+    54321: "backdoor / remote control",
 }
 
-# Nazwy procesów typowe dla narzędzi atakującego
+# Process names typical of attacker tooling
 SUSPECT_PROCESS_NAMES = {
     "nc", "ncat", "netcat", "nc.openbsd", "nc.traditional", "socat", "cryptcat",
     "xmrig", "minerd", "cpuminer", "kdevtmpfsi", "kinsing", "cryptominer",
     "masscan", "zmap", "hydra",
 }
 
-# Uruchamianie czegokolwiek stąd przez proces z gniazdem = wielka czerwona flaga
+# A process with a socket running from here = a big red flag
 TEMP_DIRS = ("/tmp", "/var/tmp", "/dev/shm", "/run/user/")
+
+# Directories where the package manager replaces binaries on upgrade
+SYSTEM_PREFIXES = ("/usr/", "/opt/", "/bin/", "/sbin/", "/lib/", "/lib64/",
+                   "/nix/store/", "/snap/", "/var/lib/flatpak/")
 
 _EPH = None
 
 
 def ephemeral_range():
-    """Zakres portów efemerycznych jądra (heurystyka kierunku połączenia)."""
+    """The kernel's ephemeral port range (heuristic for connection direction)."""
     global _EPH
     if _EPH is None:
         try:
@@ -57,8 +61,8 @@ class Assessment:
     reasons: list = field(default_factory=list)
     tags: list = field(default_factory=list)
     whitelisted: bool = False
-    known: bool = False          # sygnatura jest w bazie wiedzy (tryb nauki)
-    proc_score: int = 0          # część procesowa (czerwone flagi)
+    known: bool = False          # signature is in the baseline (learning mode)
+    proc_score: int = 0          # process part (red flags)
 
     @property
     def level(self) -> str:
@@ -73,13 +77,8 @@ def level_for(score: int) -> str:
     return "INFO"
 
 
-# Katalogi, z których menedżer pakietów podmienia binarki przy aktualizacji
-SYSTEM_PREFIXES = ("/usr/", "/opt/", "/bin/", "/sbin/", "/lib/", "/lib64/",
-                   "/nix/store/", "/snap/", "/var/lib/flatpak/")
-
-
 def exe_name(p) -> str:
-    """Nazwa programu: z pełnej ścieżki exe (pewna), a gdy jej brak – z comm (podrabialna)."""
+    """Program name: from the full exe path (reliable), or from comm (spoofable) if unknown."""
     if p.exe:
         return os.path.basename(p.exe).lower()
     return (p.name or "").lower()
@@ -90,9 +89,9 @@ def is_memfd(p) -> bool:
 
 
 def replaced_by_update(p) -> bool:
-    """Binarka „usunięta”, ale pod tą samą ścieżką systemową leży już nowy plik.
+    """The binary is "deleted", but a new file already sits at the same system path.
 
-    Tak wygląda proces działający od przed `pacman -Syu` / `apt upgrade`.
+    That's what a process started before `pacman -Syu` / `apt upgrade` looks like.
     """
     exe = p.exe or ""
     if not exe.startswith(SYSTEM_PREFIXES):
@@ -104,12 +103,12 @@ def replaced_by_update(p) -> bool:
 
 
 def process_trusted(p, cfg) -> bool:
-    """Czy proces jest na whiteliście.
+    """Is the process whitelisted?
 
-    Wpis zaczynający się od „/” porównujemy z pełną ścieżką exe. Wpis-nazwa musi
-    pasować do comm ORAZ (gdy exe jest znane) do nazwy pliku wykonywalnego –
-    samą comm proces może sobie dowolnie ustawić (prctl PR_SET_NAME).
-    Proces z memfd / katalogu tymczasowego nigdy nie jest zaufany.
+    An entry starting with "/" is compared with the full exe path. A name entry
+    must match comm AND (when exe is known) the executable's file name – a
+    process can set its own comm to anything (prctl PR_SET_NAME).
+    A process running from memfd or a temp directory is never trusted.
     """
     if not cfg.whitelist_processes:
         return False
@@ -134,10 +133,10 @@ def process_trusted(p, cfg) -> bool:
 
 
 def signature(sock, direction: str) -> str:
-    """Odcisk „normalnego” zachowania do bazy wiedzy (tryb nauki).
+    """Fingerprint of "normal" behaviour for the baseline (learning mode).
 
-    proces | kierunek | protokół | port usługi (lokalny dla in/listen, zdalny dla out).
-    Bez adresu zdalnego – CDN-y i chmury ciągle go zmieniają.
+    process | direction | protocol | service port (local for in/listen, remote for out).
+    No remote address – CDNs and clouds change it all the time.
     """
     proc = exe_name(sock.processes[0]) if sock.processes else "?"
     port = sock.lport if direction in ("in", "listen") else sock.rport
@@ -158,7 +157,7 @@ def _remote_allowed(ip, cfg) -> bool:
 
 
 def classify_direction(sock, listen_ports: set, listen_keys: set) -> str:
-    """'in' / 'out' / 'listen' – na podstawie znanych nasłuchów + zakresu efemerycznego."""
+    """'in' / 'out' / 'listen' – from known listeners + the ephemeral port range."""
     if sock.is_listener:
         return "listen"
     if sock.lport in listen_ports or (sock.laddr, sock.lport) in listen_keys:
@@ -175,77 +174,81 @@ def classify_direction(sock, listen_ports: set, listen_keys: set) -> str:
     return "out"
 
 
+# reasons belonging to the network part (removed for whitelisted/known sockets)
+NET_REASONS = ("public remote address", "inbound connection from the Internet",
+               "suspicious remote port", "local network/LAN traffic")
+
+
 def assess(sock, direction: str, cfg) -> Assessment:
-    """Ocena zagrożenia pojedynczego gniazda."""
+    """Threat assessment of a single socket."""
     a = Assessment()
     net_score = 0
     proc_score = 0
     ip = to_ip(sock.raddr)
 
-    # ---------------- część sieciowa ----------------
+    # ---------------- network part ----------------
     if ip is not None:
         if ip.is_global:
-            a.reasons.append("zdalny adres publiczny (Internet)")
+            a.reasons.append("public remote address (Internet)")
             net_score += 2
             if direction == "in" and sock.lport not in cfg.whitelist_ports:
                 net_score += 2
-                a.reasons.append(f"połączenie przychodzące z Internetu na port {sock.lport}")
+                a.reasons.append(f"inbound connection from the Internet to port {sock.lport}")
             desc = SUSPECT_REMOTE_PORTS.get(sock.rport)
             if desc:
                 net_score += 3
-                a.reasons.append(f"podejrzany port zdalny {sock.rport} ({desc})")
+                a.reasons.append(f"suspicious remote port {sock.rport} ({desc})")
         elif cfg.paranoid and not ip.is_loopback:
             net_score += 1
-            a.reasons.append("ruch z sieci lokalnej/LAN (tryb paranoid)")
+            a.reasons.append("local network/LAN traffic (paranoid mode)")
 
-    # ---------------- część procesowa ----------------
+    # ---------------- process part ----------------
     for p in sock.processes:
         exe_l = (p.exe or "").lower()
         cwd_l = (p.cwd or "").lower()
         if is_memfd(p):
             proc_score += 6
             a.reasons.append(
-                f"proces uruchomiony z pamięci (memfd, pid {p.pid}, {p.name}) – technika malware bez pliku")
+                f"process running from memory (memfd, pid {p.pid}, {p.name}) – fileless malware technique")
         elif p.exe_deleted:
             if replaced_by_update(p):
-                a.tags.append("po-aktualizacji")
+                a.tags.append("updated")
                 a.reasons.append(
-                    f"binarka podmieniona na dysku – zapewne aktualizacja pakietu (pid {p.pid}, {p.name}); "
-                    f"uruchom program ponownie")
+                    f"binary replaced on disk – probably a package upgrade (pid {p.pid}, {p.name}); "
+                    f"restart the program")
             else:
                 proc_score += 5
                 a.reasons.append(
-                    f"binarka usunięta z dysku w trakcie działania (pid {p.pid}, {p.name}) – typowe dla malware"
+                    f"binary deleted from disk while running (pid {p.pid}, {p.name}) – typical of malware"
                 )
         if any(exe_l.startswith(d) or cwd_l.startswith(d) for d in TEMP_DIRS):
             hit = next((d for d in TEMP_DIRS if exe_l.startswith(d)), None)
             shown = p.exe if (p.exe or "").lower().startswith(hit or "\0") else (p.cwd or p.exe)
             proc_score += 4
-            a.reasons.append(f"proces działa z katalogu tymczasowego ({shown}, pid {p.pid})")
+            a.reasons.append(f"process running from a temp directory ({shown}, pid {p.pid})")
         names = {(p.name or "").lower(), exe_name(p)}
         hit_name = next((n for n in names if n in SUSPECT_PROCESS_NAMES), None)
         if hit_name:
             proc_score += 4
-            a.reasons.append(f"podejrzane narzędzie jako proces: {hit_name} (pid {p.pid})")
+            a.reasons.append(f"suspicious tool as a process: {hit_name} (pid {p.pid})")
 
     if not sock.processes and os.geteuid() == 0:
         proc_score += 2
-        a.reasons.append("nie udało się ustalić procesu tego gniazda")
-    # bez roota brak procesów to norma – tylko podpowiedź w UI
+        a.reasons.append("could not determine the process owning this socket")
+    # without root, missing processes are normal – just a hint in the UI
 
-    # ---------------- whitelist / baza wiedzy (część sieciowa) ----------------
-    NET_PREFIXES = ("zdalny adres", "połączenie przychodzące", "podejrzany port", "ruch z sieci")
+    # ---------------- whitelist / baseline (network part) ----------------
     wl_proc = any(process_trusted(p, cfg) for p in sock.processes)
     if _remote_allowed(ip, cfg) or sock.lport in cfg.whitelist_ports or wl_proc:
         a.whitelisted = True
-        a.tags.append("zaufane")
+        a.tags.append("trusted")
     elif (cfg.use_baseline and sock.processes
           and signature(sock, direction) in cfg.baseline):
         a.known = True
-        a.tags.append("znane")
+        a.tags.append("known")
     if a.whitelisted or a.known:
         net_score = 0
-        a.reasons = [r for r in a.reasons if not r.startswith(NET_PREFIXES)]
+        a.reasons = [r for r in a.reasons if not r.startswith(NET_REASONS)]
 
     a.proc_score = proc_score
     a.score = net_score + proc_score
