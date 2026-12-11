@@ -57,14 +57,91 @@ class Assessment:
     reasons: list = field(default_factory=list)
     tags: list = field(default_factory=list)
     whitelisted: bool = False
+    known: bool = False          # sygnatura jest w bazie wiedzy (tryb nauki)
+    proc_score: int = 0          # część procesowa (czerwone flagi)
 
     @property
     def level(self) -> str:
-        if self.score >= 6:
-            return "CRITICAL"
-        if self.score >= 3:
-            return "WARN"
-        return "INFO"
+        return level_for(self.score)
+
+
+def level_for(score: int) -> str:
+    if score >= 6:
+        return "CRITICAL"
+    if score >= 3:
+        return "WARN"
+    return "INFO"
+
+
+# Katalogi, z których menedżer pakietów podmienia binarki przy aktualizacji
+SYSTEM_PREFIXES = ("/usr/", "/opt/", "/bin/", "/sbin/", "/lib/", "/lib64/",
+                   "/nix/store/", "/snap/", "/var/lib/flatpak/")
+
+
+def exe_name(p) -> str:
+    """Nazwa programu: z pełnej ścieżki exe (pewna), a gdy jej brak – z comm (podrabialna)."""
+    if p.exe:
+        return os.path.basename(p.exe).lower()
+    return (p.name or "").lower()
+
+
+def is_memfd(p) -> bool:
+    return (p.exe or "").startswith(("/memfd:", "memfd:"))
+
+
+def replaced_by_update(p) -> bool:
+    """Binarka „usunięta”, ale pod tą samą ścieżką systemową leży już nowy plik.
+
+    Tak wygląda proces działający od przed `pacman -Syu` / `apt upgrade`.
+    """
+    exe = p.exe or ""
+    if not exe.startswith(SYSTEM_PREFIXES):
+        return False
+    try:
+        return os.path.isfile(exe)
+    except OSError:
+        return False
+
+
+def process_trusted(p, cfg) -> bool:
+    """Czy proces jest na whiteliście.
+
+    Wpis zaczynający się od „/” porównujemy z pełną ścieżką exe. Wpis-nazwa musi
+    pasować do comm ORAZ (gdy exe jest znane) do nazwy pliku wykonywalnego –
+    samą comm proces może sobie dowolnie ustawić (prctl PR_SET_NAME).
+    Proces z memfd / katalogu tymczasowego nigdy nie jest zaufany.
+    """
+    if not cfg.whitelist_processes:
+        return False
+    exe = p.exe or ""
+    exe_l = exe.lower()
+    if is_memfd(p) or p.exe_deleted and not replaced_by_update(p):
+        return False
+    if any(exe_l.startswith(d) for d in TEMP_DIRS):
+        return False
+    comm = (p.name or "").lower()
+    base = os.path.basename(exe_l)
+    for entry in cfg.whitelist_processes:
+        if entry.startswith("/"):
+            if exe and exe == entry:
+                return True
+            continue
+        if comm != entry and comm != entry[:15]:
+            continue
+        if not exe or base == entry or base.startswith(comm):
+            return True
+    return False
+
+
+def signature(sock, direction: str) -> str:
+    """Odcisk „normalnego” zachowania do bazy wiedzy (tryb nauki).
+
+    proces | kierunek | protokół | port usługi (lokalny dla in/listen, zdalny dla out).
+    Bez adresu zdalnego – CDN-y i chmury ciągle go zmieniają.
+    """
+    proc = exe_name(sock.processes[0]) if sock.processes else "?"
+    port = sock.lport if direction in ("in", "listen") else sock.rport
+    return f"{proc}|{direction}|{sock.proto}|{port}"
 
 
 def to_ip(addr: str):
@@ -125,36 +202,51 @@ def assess(sock, direction: str, cfg) -> Assessment:
     for p in sock.processes:
         exe_l = (p.exe or "").lower()
         cwd_l = (p.cwd or "").lower()
-        if p.exe_deleted:
-            proc_score += 5
+        if is_memfd(p):
+            proc_score += 6
             a.reasons.append(
-                f"binarka usunięta z dysku w trakcie działania (pid {p.pid}, {p.name}) – typowe dla malware"
-            )
+                f"proces uruchomiony z pamięci (memfd, pid {p.pid}, {p.name}) – technika malware bez pliku")
+        elif p.exe_deleted:
+            if replaced_by_update(p):
+                a.tags.append("po-aktualizacji")
+                a.reasons.append(
+                    f"binarka podmieniona na dysku – zapewne aktualizacja pakietu (pid {p.pid}, {p.name}); "
+                    f"uruchom program ponownie")
+            else:
+                proc_score += 5
+                a.reasons.append(
+                    f"binarka usunięta z dysku w trakcie działania (pid {p.pid}, {p.name}) – typowe dla malware"
+                )
         if any(exe_l.startswith(d) or cwd_l.startswith(d) for d in TEMP_DIRS):
             hit = next((d for d in TEMP_DIRS if exe_l.startswith(d)), None)
             shown = p.exe if (p.exe or "").lower().startswith(hit or "\0") else (p.cwd or p.exe)
             proc_score += 4
             a.reasons.append(f"proces działa z katalogu tymczasowego ({shown}, pid {p.pid})")
-        if p.name.lower() in SUSPECT_PROCESS_NAMES:
+        names = {(p.name or "").lower(), exe_name(p)}
+        hit_name = next((n for n in names if n in SUSPECT_PROCESS_NAMES), None)
+        if hit_name:
             proc_score += 4
-            a.reasons.append(f"podejrzane narzędzie jako proces: {p.name} (pid {p.pid})")
+            a.reasons.append(f"podejrzane narzędzie jako proces: {hit_name} (pid {p.pid})")
 
     if not sock.processes and os.geteuid() == 0:
         proc_score += 2
         a.reasons.append("nie udało się ustalić procesu tego gniazda")
     # bez roota brak procesów to norma – tylko podpowiedź w UI
 
-    # ---------------- whitelist (część sieciowa) ----------------
-    wl_proc = any((p.name or "").lower() in cfg.whitelist_processes for p in sock.processes)
+    # ---------------- whitelist / baza wiedzy (część sieciowa) ----------------
+    NET_PREFIXES = ("zdalny adres", "połączenie przychodzące", "podejrzany port", "ruch z sieci")
+    wl_proc = any(process_trusted(p, cfg) for p in sock.processes)
     if _remote_allowed(ip, cfg) or sock.lport in cfg.whitelist_ports or wl_proc:
         a.whitelisted = True
-        net_score = 0
-        a.reasons = [
-            r for r in a.reasons
-            if not r.startswith(("zdalny adres", "połączenie przychodzące",
-                                 "podejrzany port", "ruch z sieci"))
-        ]
         a.tags.append("zaufane")
+    elif (cfg.use_baseline and sock.processes
+          and signature(sock, direction) in cfg.baseline):
+        a.known = True
+        a.tags.append("znane")
+    if a.whitelisted or a.known:
+        net_score = 0
+        a.reasons = [r for r in a.reasons if not r.startswith(NET_PREFIXES)]
 
+    a.proc_score = proc_score
     a.score = net_score + proc_score
     return a
