@@ -148,9 +148,14 @@ class BuildViewTests(unittest.TestCase):
         self.assertEqual(rows[0]["level"], "CRITICAL")
 
 
+def _cfg():
+    """Konfiguracja testowa – bez plików w katalogu domowym."""
+    return Config(baseline_file="", state_file="", log_file="")
+
+
 class DiffTests(unittest.TestCase):
     def test_new_listener_alerts_once(self):
-        cfg = Config()
+        cfg = _cfg()
         w = Watcher(cfg, mode="stream", color=False)
         socks = parse_ss_output("tcp   LISTEN  0      128    0.0.0.0:9999   0.0.0.0:*",
                                 enrich=False)
@@ -163,7 +168,7 @@ class DiffTests(unittest.TestCase):
         self.assertEqual(w._diff(cm, lm), [])       # brak powtórki
 
     def test_new_connection_closed(self):
-        cfg = Config()
+        cfg = _cfg()
         w = Watcher(cfg, mode="stream", color=False)
         socks = parse_ss_output(
             "tcp   ESTAB   0      0      192.168.1.20:4711 93.184.216.34:443  users:((\"firefox\",pid=2210,fd=280))",
