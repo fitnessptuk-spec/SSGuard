@@ -1,4 +1,4 @@
-.PHONY: install user-install service plugin plugin-remove test clean
+.PHONY: install user-install service plugin plugin-remove test lint clean
 
 PLUGIN_ID := snax2.ssguard
 PLUGIN_DIR := $(HOME)/.config/omarchy/plugins/$(PLUGIN_ID)
@@ -32,6 +32,16 @@ plugin-remove:
 test:
 	python3 -m unittest discover -s tests -v
 	@if command -v node >/dev/null; then node --test tests/plugin; else echo "node not found – skipping plugin tests"; fi
+
+# QML lint against the installed Omarchy shell (settings: omarchy-plugin/.qmllint.ini).
+# The shell's modules are imported as qs.*, so qmllint needs a folder holding a
+# "qs" link to the shell; -I "$OMARCHY_PATH/shell" alone cannot resolve them.
+OMARCHY_PATH ?= /usr/share/omarchy
+QMLLINT ?= $(shell command -v qmllint 2>/dev/null || echo /usr/lib/qt6/bin/qmllint)
+lint:
+	@root=$$(mktemp -d) && ln -s "$(OMARCHY_PATH)/shell" "$$root/qs" && \
+	  "$(QMLLINT)" -I "$$root" -I "$(OMARCHY_PATH)/shell" omarchy-plugin/*.qml; \
+	  status=$$?; rm -rf "$$root"; [ $$status -eq 0 ] && echo "qmllint: clean"; exit $$status
 
 clean:
 	find . -type d -name '__pycache__' -exec rm -rf {} + 2>/dev/null || true

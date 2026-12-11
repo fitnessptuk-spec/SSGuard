@@ -1,5 +1,4 @@
 import QtQuick
-import Quickshell
 import qs.Commons
 import qs.Commons as Commons
 import qs.Ui
@@ -15,7 +14,7 @@ BarWidget {
   implicitWidth: button.implicitWidth
   implicitHeight: button.implicitHeight
 
-  Translations { id: strings; directory: Qt.resolvedUrl("i18n") }
+  Commons.Translations { id: strings; directory: Qt.resolvedUrl("i18n") }
 
   // ───────────────────────── data ─────────────────────────
   GuardState { id: source }
@@ -85,7 +84,12 @@ BarWidget {
     id: button
     anchors.fill: parent
     bar: root.bar
-    text: root.glyphs[root.status] + (root.unseenCount > 0 ? " " + Commons.I18n.formatNumber(root.unseenCount) : "")
+    // A horizontal bar has room for the count beside the shield; a vertical
+    // bar is only barSize wide, so there the count goes under the shield.
+    text: root.glyphs[root.status]
+          + (root.unseenCount > 0
+             ? (root.vertical ? "\n" : " ") + (root.vertical && root.unseenCount > 99 ? "99+" : Commons.I18n.formatNumber(root.unseenCount))
+             : "")
     active: root.status === "critical" || root.status === "error"
     foreground: root.status === "warning" ? Commons.Color.warning
               : (root.bar ? root.bar.barForeground : Commons.Color.foreground)

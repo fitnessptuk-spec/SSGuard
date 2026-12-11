@@ -1,7 +1,8 @@
+pragma ComponentBehavior: Bound
+
 import QtQuick
 import qs.Commons
 import qs.Commons as Commons
-import qs.Ui
 import "Model.js" as Model
 
 // The full-screen console's content: every socket the daemon reports, in a
@@ -39,7 +40,7 @@ Item {
   readonly property var selected: rows.length > 0 ? rows[selectedIndex] : null
   readonly property var events: Model.recentEvents(guard, 20)
 
-  Translations { id: strings; directory: Qt.resolvedUrl("i18n") }
+  Commons.Translations { id: strings; directory: Qt.resolvedUrl("i18n") }
 
   function reset() {
     query = ""
@@ -140,7 +141,7 @@ Item {
   ]
   function columnX(i) {
     var x = Style.space(12)
-    for (var k = 0; k < i; k++) x += columns[k].width
+    for (let k = 0; k < i; k++) x += columns[k].width
     return x
   }
 

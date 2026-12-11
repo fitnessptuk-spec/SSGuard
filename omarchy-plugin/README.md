@@ -14,6 +14,8 @@ SSGuard daemon writes. The plugin never looks at the network itself.
 | red shield `!` + number | threat detected |
 | crossed-out shield, dimmed | the daemon isn't running |
 
+On a vertical bar (left or right) the count sits under the shield instead of beside it.
+
 **Left click** opens the HUD (closing it marks the alerts as seen), **right click**
 marks the alerts as seen without opening it. The HUD's **Console** button opens the
 console, and **Live view** opens `ssguard` in a terminal.
@@ -98,4 +100,5 @@ reasons come from the daemon and stay in English.
 
 ```bash
 node --test tests/plugin     # from the repository root; also part of `make test`
+make lint                    # qmllint against the installed Omarchy shell (Qt 6.12)
 ```
