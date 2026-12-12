@@ -35,6 +35,11 @@ def default_state_file() -> str:
     return f"{runtime}/ssguard/state.json"
 
 
+def default_state_group() -> str:
+    # the service's state file is readable only by members of this group
+    return "ssguard" if _is_root() else ""
+
+
 def default_geo_dir() -> str:
     return "/var/lib/ssguard/geo" if _is_root() else "~/.local/state/ssguard/geo"
 
@@ -59,6 +64,7 @@ class Config:
     log_max_mb: float = 10.0
     log_keep: int = 3
     state_file: str = field(default_factory=default_state_file)
+    state_group: str = field(default_factory=default_state_group)
     baseline_file: str = field(default_factory=default_baseline_file)
     use_baseline: bool = True
     learn: bool = False
@@ -161,6 +167,7 @@ def load_config(explicit=None) -> Config:
     cfg.interval = max(0.5, num(w, "interval", float, cfg.interval))
     cfg.alert_threshold = num(w, "alert_threshold", int, cfg.alert_threshold)
     cfg.state_file = (w.get("state_file", cfg.state_file) or "").strip()
+    cfg.state_group = (w.get("state_group", cfg.state_group) or "").strip()
 
     wl = sec("whitelist")
     cfg.whitelist_ports = {int(x) for x in _split(wl.get("ports", "")) if x.isdigit()}

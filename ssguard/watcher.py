@@ -1,6 +1,7 @@
 """Monitoring loop: diff consecutive ss snapshots → events → render."""
 from __future__ import annotations
 
+import grp
 import json
 import os
 import shutil
@@ -82,8 +83,8 @@ def public_row(r) -> dict:
 def enrich_rows(rows, intel) -> None:
     """Add peer_info / proc_info to rows (after the score is final).
 
-    The command line is only collected for rows at WARN or above: the state
-    file is readable by every local user.
+    The command line is only collected for rows at WARN or above, and it is
+    redacted: the state file is still shared with every member of state_group.
     """
     if intel is None:
         return
@@ -149,6 +150,7 @@ class Watcher:
         self.started = time.time()
         self.state_file = state_file if state_file is not None else cfg.state_file
         self._state_broken = False
+        self._state_warned = False
         self.intel = Intel(cfg)
         self.baseline = Baseline(cfg.baseline_file) if (cfg.use_baseline or cfg.learn) else None
         if self.baseline is not None:
@@ -252,18 +254,54 @@ class Watcher:
             "recent": [ev.to_dict() for ev in self.recent[-20:]],
         }
 
+    def _state_gid(self):
+        """Group allowed to read the state file, or None (owner only)."""
+        name = self.cfg.state_group
+        if not name:
+            return None
+        try:
+            return grp.getgrnam(name).gr_gid
+        except KeyError:
+            self._warn_state_once(f"group '{name}' does not exist – state file is owner-only (0600)")
+            return None
+
+    def _warn_state_once(self, msg) -> None:
+        if not self._state_warned:
+            self._state_warned = True
+            print(f"[!] SSGuard: {msg}", file=sys.stderr)
+
     def _write_state(self, rows) -> None:
+        """Write state.json atomically: 0640 root:<state_group>, else 0600.
+
+        The file holds system-wide process and connection details, so it is
+        never world-readable.
+        """
         if not self.state_file or self._state_broken:
             return
         path = Path(self.state_file).expanduser()
         tmp = path.with_name(path.name + ".tmp")
+        gid = self._state_gid()
         try:
-            path.parent.mkdir(mode=0o755, parents=True, exist_ok=True)
+            path.parent.mkdir(mode=0o755 if gid is not None else 0o700, parents=True, exist_ok=True)
             data = json.dumps(self.build_state(rows), ensure_ascii=False)
-            fd = os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_TRUNC | os.O_NOFOLLOW, 0o644)
+            try:
+                tmp.unlink()
+            except FileNotFoundError:
+                pass
+            fd = os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW, 0o600)
             with os.fdopen(fd, "w", encoding="utf-8") as fh:
+                os.fchmod(fd, 0o600)          # umask can only narrow it, make it exact
+                mode = 0o600
+                if gid is not None:
+                    try:
+                        os.fchown(fd, -1, gid)
+                        mode = 0o640
+                    except OSError as e:
+                        self._warn_state_once(
+                            f"cannot give group {self.cfg.state_group} the state file ({e})"
+                            " – it stays owner-only (0600)")
+                os.fchmod(fd, mode)
                 fh.write(data)
-            os.chmod(tmp, 0o644)
             os.replace(tmp, path)
         except OSError as e:
             self._state_broken = True

@@ -118,6 +118,11 @@ make test             # unit tests
 
 Manually: `sudo ./install.sh [--user] [--service]`, uninstall: `sudo ./install.sh --uninstall`.
 
+Upgrades are safe to interrupt: the new package is copied beside the installed one,
+compiled as a check, then swapped in with one rename. The replaced version stays in
+`/usr/local/lib/ssguard/ssguard.prev`, and if the service does not come back up with
+the new code, the installer puts the previous version back and restarts it.
+
 The **systemd service** writes events to the journal (`stream` mode). It runs as root,
 but hardened: only the capabilities it needs (`CAP_SYS_PTRACE`,
 `CAP_DAC_READ_SEARCH`, `CAP_SETUID/GID`) and a read-only file system apart from its
@@ -233,8 +238,16 @@ see that it was looked up. Turn it off with `reverse_dns = off`.
 
 While running, SSGuard writes `state.json` (atomically) every cycle: stats, the worst
 level, up to 500 sockets (riskiest first) and the 20 most recent events. The service writes to
-`/run/ssguard/state.json` (readable by users); a regular user writes to
+`/run/ssguard/state.json`; a regular user writes to
 `$XDG_RUNTIME_DIR/ssguard/state.json`. Bar widgets read this file.
+
+The file describes every process and connection on the machine (command lines of
+flagged processes included, with secrets redacted), so it is never world-readable. The
+service writes it as `0640 root:ssguard`; only members of the `ssguard` group can read
+it. `install.sh --service` creates the group and adds the user who ran `sudo` to it
+(log out and back in once). Add someone else with `sudo gpasswd -a <user> ssguard`.
+Without the group the file falls back to `0600`. The group is set by `state_group` in
+`[watch]`; an `ssguard` you run yourself writes `0600` to your own runtime folder.
 
 > Text fields (e.g. the process name) come from the programs being watched, i.e.
 > potentially from an intruder — display them as plain text, never as HTML/markup.

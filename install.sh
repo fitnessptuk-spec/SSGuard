@@ -40,12 +40,81 @@ else
   [ "$(id -u)" -ne 0 ] && SUDO="sudo"
 fi
 
+# Copy the package next to the live one, check it, then swap it in. A failed or
+# interrupted copy leaves the installed version untouched; the version that was
+# replaced stays in $LIB/ssguard.prev for rollback_package.
+install_package() {
+  local stage="$LIB/.ssguard.new.$$"
+  $SUDO rm -rf "$stage"
+  # shellcheck disable=SC2064  # expand now: $stage is local
+  trap "$SUDO rm -rf '$stage'" EXIT
+  $SUDO cp -r "$REPO/ssguard" "$stage"
+  $SUDO find "$stage" -type d -name '__pycache__' -prune -exec rm -rf {} +
+  # refuse a copy that is incomplete or does not compile
+  if [ ! -f "$stage/__init__.py" ] || [ ! -f "$stage/cli.py" ] || ! python3 -I -c '
+import pathlib, sys
+for p in pathlib.Path(sys.argv[1]).rglob("*.py"):
+    compile(p.read_bytes(), str(p), "exec")
+' "$stage"; then
+    echo "[✗] the new package failed its check – the installed version was not touched" >&2
+    exit 1
+  fi
+  $SUDO chmod -R u=rwX,go=rX "$stage"
+  $SUDO rm -rf "$LIB/ssguard.prev"
+  if [ ! -d "$LIB/ssguard" ]; then
+    $SUDO mv -T "$stage" "$LIB/ssguard"
+  elif $SUDO mv --exchange -T "$stage" "$LIB/ssguard" 2>/dev/null; then
+    # one atomic rename (coreutils ≥ 9.5): there is never a moment without a package
+    $SUDO mv -T "$stage" "$LIB/ssguard.prev"
+  else
+    $SUDO mv -T "$LIB/ssguard" "$LIB/ssguard.prev"
+    $SUDO mv -T "$stage" "$LIB/ssguard"
+  fi
+  trap - EXIT
+
+  # launcher: write beside it, then rename over it
+  $SUDO install -m 0755 "$REPO/bin/ssguard" "$BIN/.ssguard.new.$$"
+  $SUDO mv -f "$BIN/.ssguard.new.$$" "$BIN/ssguard"
+}
+
+rollback_package() {
+  [ -d "$LIB/ssguard.prev" ] || return 1
+  $SUDO rm -rf "$LIB/ssguard"
+  $SUDO mv -T "$LIB/ssguard.prev" "$LIB/ssguard"
+}
+
+# restart the service; if the new version does not come up, put the old one back
+restart_service_checked() {
+  $SUDO systemctl restart ssguard.service || true
+  sleep 3
+  if systemctl is-active --quiet ssguard.service; then
+    return 0
+  fi
+  echo "[✗] ssguard.service did not start with the new version" >&2
+  if rollback_package; then
+    $SUDO systemctl restart ssguard.service || true
+    echo "[i] rolled back to the previous package – see: journalctl -u ssguard -n 50" >&2
+  fi
+  exit 1
+}
+
+# the service's state.json is readable only by this group
+ensure_group() {
+  if ! getent group ssguard >/dev/null; then
+    $SUDO groupadd --system ssguard
+    echo "[✓] created the 'ssguard' group (it may read /run/ssguard/state.json)"
+  fi
+  local who="${SUDO_USER:-}"
+  [ -z "$who" ] && [ "$(id -u)" -ne 0 ] && who="$(id -un)"
+  if [ -n "$who" ] && [ "$who" != "root" ] && ! id -nG "$who" | tr ' ' '\n' | grep -qx ssguard; then
+    $SUDO gpasswd -a "$who" ssguard >/dev/null
+    echo "[✓] added $who to the 'ssguard' group – log out and back in for the bar widget to see the service"
+  fi
+}
+
 install_all() {
   $SUDO mkdir -p "$LIB" "$BIN"
-  $SUDO rm -rf "$LIB/ssguard"
-  $SUDO cp -r "$REPO/ssguard" "$LIB/ssguard"
-  find "$LIB/ssguard" -type d -name '__pycache__' -exec rm -rf {} + 2>/dev/null || true
-  $SUDO install -m 0755 "$REPO/bin/ssguard" "$BIN/ssguard"
+  install_package
 
   if [ ! -f "$CONF_DIR/ssguard.conf" ]; then
     $SUDO mkdir -p "$CONF_DIR"
@@ -55,10 +124,16 @@ install_all() {
 
   echo "[✓] installed: $BIN/ssguard"
 
-  # an installed service still runs the previous version until it restarts
-  if [ "$MODE" = "system" ] && [ "$SERVICE" != "1" ] && systemctl is-active --quiet ssguard.service 2>/dev/null; then
-    $SUDO systemctl restart ssguard.service
-    echo "[✓] restarted the running ssguard service so it uses the new version"
+  # an installed service still runs the previous version until it restarts;
+  # refresh its unit too, so hardening changes reach upgrades without --service
+  if [ "$MODE" = "system" ] && [ "$SERVICE" != "1" ] && [ -f /etc/systemd/system/ssguard.service ]; then
+    ensure_group
+    $SUDO install -m 0644 "$REPO/packaging/ssguard.service" /etc/systemd/system/ssguard.service
+    $SUDO systemctl daemon-reload
+    if systemctl is-active --quiet ssguard.service 2>/dev/null; then
+      restart_service_checked
+      echo "[✓] restarted the running ssguard service so it uses the new version"
+    fi
   fi
   if [ "$SERVICE" = "1" ]; then
     if [ "$MODE" = "user" ]; then
@@ -73,11 +148,12 @@ install_all() {
 }
 
 install_service() {
+  ensure_group
   $SUDO install -m 0644 "$REPO/packaging/ssguard.service" /etc/systemd/system/ssguard.service
   $SUDO systemctl daemon-reload
   $SUDO systemctl enable ssguard.service
   # restart, not just start: a service that is already running keeps the old code otherwise
-  $SUDO systemctl restart ssguard.service
+  restart_service_checked
   echo "[✓] systemd service (re)started – watch it with: journalctl -u ssguard -f"
 
   # offline IP location databases (DB-IP Lite), refreshed monthly
@@ -106,6 +182,9 @@ uninstall_all() {
   $SUDO rm -rf "$LIB"
   $SUDO rm -f "$BIN/ssguard"
   echo "[✓] uninstalled (config in $CONF_DIR was kept)"
+  if [ "$MODE" = "system" ] && getent group ssguard >/dev/null; then
+    echo "[i] the 'ssguard' group was kept – remove it with: sudo groupdel ssguard"
+  fi
 }
 
 case "$ACTION" in

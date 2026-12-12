@@ -21,7 +21,7 @@ from ssguard.watcher import Watcher, build_view, sort_rows
 
 
 def _cfg(**kw):
-    base = dict(baseline_file="", state_file="", log_file="")
+    base = dict(baseline_file="", state_file="", log_file="", state_group="")
     base.update(kw)
     return Config(**base)
 
@@ -304,8 +304,43 @@ class StateFileTests(unittest.TestCase):
             self.assertEqual(data["worst_level"], "WARN")   # public(2) + port 4444(3)
             self.assertEqual(data["stats"]["conns"], 1)
             self.assertNotIn("assess", data["rows"][0])
-            self.assertEqual(stat.S_IMODE(path.stat().st_mode), 0o644)
+            # no state_group: owner-only, never world-readable
+            self.assertEqual(stat.S_IMODE(path.stat().st_mode), 0o600)
             self.assertFalse((Path(d) / "sub" / "state.json.tmp").exists())
+
+    def _write(self, d, group):
+        path = Path(d) / "state.json"
+        cfg = _cfg()
+        cfg.state_group = group
+        w = Watcher(cfg, mode="stream", color=False, state_file=str(path))
+        rows, *_ = build_view(parse_ss_output("", enrich=False), cfg)
+        err = io.StringIO()
+        with redirect_stderr(err):
+            w._write_state(rows)
+            w._write_state(rows)     # second write replaces, warns only once
+        return path, err.getvalue()
+
+    def test_state_shared_with_group_only(self):
+        import grp
+        group = grp.getgrgid(os.getegid()).gr_name
+        with tempfile.TemporaryDirectory() as d:
+            path, err = self._write(d, group)
+            st = path.stat()
+            self.assertEqual(stat.S_IMODE(st.st_mode), 0o640)
+            self.assertEqual(st.st_gid, os.getegid())
+            self.assertEqual(err, "")
+
+    def test_state_missing_group_falls_back_to_owner_only(self):
+        with tempfile.TemporaryDirectory() as d:
+            path, err = self._write(d, "ssguard-no-such-group-xyz")
+            self.assertEqual(stat.S_IMODE(path.stat().st_mode), 0o600)
+            self.assertEqual(err.count("does not exist"), 1)
+
+    def test_state_group_default(self):
+        with mock.patch.object(os, "geteuid", return_value=0):
+            self.assertEqual(Config().state_group, "ssguard")
+        with mock.patch.object(os, "geteuid", return_value=1000):
+            self.assertEqual(Config().state_group, "")
 
 
 if __name__ == "__main__":

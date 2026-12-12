@@ -18,6 +18,9 @@ alert_threshold = 3
 # JSON state file for widgets (e.g. the Omarchy bar); empty = disabled
 # default: /run/ssguard/state.json (root) or $XDG_RUNTIME_DIR/ssguard/state.json
 #state_file =
+# group allowed to read the state file (mode 0640); empty = owner only (0600)
+# default: ssguard (root) or empty
+#state_group = ssguard
 
 [whitelist]
 # local ports of services YOU run (no "inbound from the Internet" alert)

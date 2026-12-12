@@ -85,7 +85,8 @@ Locations and network owners come from the daemon's offline DB-IP Lite databases
 
 The plugin watches `/run/ssguard/state.json` (the root service) and
 `$XDG_RUNTIME_DIR/ssguard/state.json` (an `ssguard` you run yourself), and shows
-whichever is newer. A file that stops updating counts as offline after
+whichever is newer. The service's file is readable only by the `ssguard` group, so
+your user must be in it (`install.sh --service` adds you; log in again afterwards). A file that stops updating counts as offline after
 `max(15 s, 6 × interval)`.
 
 Everything in that file is treated as untrusted. Process names and reasons come from
