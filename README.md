@@ -119,9 +119,12 @@ make test             # unit tests
 Manually: `sudo ./install.sh [--user] [--service]`, uninstall: `sudo ./install.sh --uninstall`.
 
 Upgrades are safe to interrupt: the new package is copied beside the installed one,
-compiled as a check, then swapped in with one rename. The replaced version stays in
-`/usr/local/lib/ssguard/ssguard.prev`, and if the service does not come back up with
-the new code, the installer puts the previous version back and restarts it.
+compiled as a check, then swapped in with one atomic exchange (`renameat2`
+`RENAME_EXCHANGE`), so a complete package is in place at every moment. The replaced
+version stays in `/usr/local/lib/ssguard/ssguard.prev`, and if the service does not
+come back up with the new code, the installer exchanges the previous version back the
+same way and restarts it. Where the exchange is not available (old kernel, or a file
+system without it), the installer stops and leaves the installed version untouched.
 
 The **systemd service** writes events to the journal (`stream` mode). It runs as root,
 but hardened: only the capabilities it needs (`CAP_SYS_PTRACE`,

@@ -40,12 +40,32 @@ else
   [ "$(id -u)" -ne 0 ] && SUDO="sudo"
 fi
 
-# Copy the package next to the live one, check it, then swap it in. A failed or
-# interrupted copy leaves the installed version untouched; the version that was
-# replaced stays in $LIB/ssguard.prev for rollback_package.
+# Swap two paths in one atomic rename (renameat2 RENAME_EXCHANGE): at every moment
+# both names point at a complete package. Uses mv --exchange (coreutils >= 9.5) or,
+# failing that, the same syscall through python3. Returns 1 – having changed
+# nothing – when neither works (old kernel or a file system without the flag).
+exchange_paths() {
+  $SUDO mv --exchange -T "$1" "$2" 2>/dev/null && return 0
+  $SUDO python3 -I -c '
+import ctypes, os, sys
+libc = ctypes.CDLL(None, use_errno=True)
+fn = getattr(libc, "renameat2", None)
+if fn is None:
+    sys.exit("renameat2 is not available in this C library")
+AT_FDCWD, RENAME_EXCHANGE = -100, 2
+if fn(AT_FDCWD, os.fsencode(sys.argv[1]), AT_FDCWD, os.fsencode(sys.argv[2]), RENAME_EXCHANGE) != 0:
+    sys.exit("renameat2(RENAME_EXCHANGE): " + os.strerror(ctypes.get_errno()))
+' "$1" "$2"
+}
+
+# Copy the package next to the live one, check it, then swap it in with one atomic
+# exchange. The live package is never moved away first: if the exchange is not
+# possible the install stops and the installed version keeps running. The version
+# that was replaced stays in $LIB/ssguard.prev for rollback_package.
 install_package() {
   local stage="$LIB/.ssguard.new.$$"
-  $SUDO rm -rf "$stage"
+  # leftovers of an interrupted run are never the live package
+  $SUDO rm -rf "$LIB"/.ssguard.new.*
   # shellcheck disable=SC2064  # expand now: $stage is local
   trap "$SUDO rm -rf '$stage'" EXIT
   $SUDO cp -r "$REPO/ssguard" "$stage"
@@ -60,27 +80,35 @@ for p in pathlib.Path(sys.argv[1]).rglob("*.py"):
     exit 1
   fi
   $SUDO chmod -R u=rwX,go=rX "$stage"
-  $SUDO rm -rf "$LIB/ssguard.prev"
-  if [ ! -d "$LIB/ssguard" ]; then
+  if [ ! -e "$LIB/ssguard" ]; then
+    # first install: nothing is live yet, a plain rename is enough
     $SUDO mv -T "$stage" "$LIB/ssguard"
-  elif $SUDO mv --exchange -T "$stage" "$LIB/ssguard" 2>/dev/null; then
-    # one atomic rename (coreutils ≥ 9.5): there is never a moment without a package
-    $SUDO mv -T "$stage" "$LIB/ssguard.prev"
+    trap - EXIT
   else
-    $SUDO mv -T "$LIB/ssguard" "$LIB/ssguard.prev"
-    $SUDO mv -T "$stage" "$LIB/ssguard"
+    if ! exchange_paths "$stage" "$LIB/ssguard"; then
+      echo "[✗] cannot swap the package in atomically (needs renameat2 with RENAME_EXCHANGE:" >&2
+      echo "    Linux >= 3.15 and a file system that supports it) – the installed version" >&2
+      echo "    was not touched and keeps running" >&2
+      exit 1
+    fi
+    # $stage now holds the previous version: keep it, it is the rollback copy
+    trap - EXIT
+    $SUDO rm -rf "$LIB/ssguard.prev"
+    $SUDO mv -T "$stage" "$LIB/ssguard.prev"
   fi
-  trap - EXIT
 
   # launcher: write beside it, then rename over it
   $SUDO install -m 0755 "$REPO/bin/ssguard" "$BIN/.ssguard.new.$$"
   $SUDO mv -f "$BIN/.ssguard.new.$$" "$BIN/ssguard"
 }
 
+# Put the previous version back with the same atomic exchange, so the live name
+# always holds a complete package; only then delete the version that failed.
 rollback_package() {
   [ -d "$LIB/ssguard.prev" ] || return 1
-  $SUDO rm -rf "$LIB/ssguard"
-  $SUDO mv -T "$LIB/ssguard.prev" "$LIB/ssguard"
+  exchange_paths "$LIB/ssguard.prev" "$LIB/ssguard" || return 1
+  # ssguard.prev now holds the version that failed to start
+  $SUDO rm -rf "$LIB/ssguard.prev"
 }
 
 # restart the service; if the new version does not come up, put the old one back
@@ -94,6 +122,9 @@ restart_service_checked() {
   if rollback_package; then
     $SUDO systemctl restart ssguard.service || true
     echo "[i] rolled back to the previous package – see: journalctl -u ssguard -n 50" >&2
+  else
+    echo "[✗] could not roll back atomically – the new version was left in place" >&2
+    echo "    see: journalctl -u ssguard -n 50" >&2
   fi
   exit 1
 }
